@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'io.github.fahadbinhussain.sigil'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'io.github.fahadbinhussain.sigil'
+        minSdk 28
+        targetSdk 33
+        versionCode 1
+        versionName '0.1.0-spike'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation project(':protocol')
+    compileOnly 'de.robv.android.xposed:api:82'
+}

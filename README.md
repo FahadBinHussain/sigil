@@ -8,7 +8,15 @@ nothing here is hardcoded to one password manager or one site.
 
 ## status
 
-spike phase. proving two things before any framework commitment:
+spike phase, code landed: vector interception module + framework picker app
+(`framework/`), provider protocol (`protocol/`, aidl query phase + finish
+activity, mirroring android 14's credentialproviderservice shape), and a
+dummy provider with throwaway es256 keys (`dummy-provider/`). unit tests
+cover the safeparcel response encoding, cbor, clientdata/authdata layout,
+es256 assertion signing, and origin checks. on-device proof is pending —
+see [docs/spike-test.md](docs/spike-test.md).
+
+proving two things before any framework commitment:
 
 1. chrome's pre-14 webauthn request can be captured by a vector module hook on android 13.
 2. a dummy provider can answer through the proposed protocol and the page accepts it.

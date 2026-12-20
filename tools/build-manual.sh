@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Manual spike build: javac + aapt2 + d8 + apksigner.
+# Used because the Gradle daemon cannot connect in this VM right now;
+# the Gradle build files in the repo remain the canonical build.
+set -euo pipefail
+cd ~/workspace/sigil
+export JAVA_HOME=$HOME/workspace/toolchain/jdk17
+export PATH=$JAVA_HOME/bin:$PATH
+SDK=$HOME/workspace/toolchain/android-sdk
+BT=$SDK/build-tools/34.0.0
+ANDROID_JAR=$SDK/platforms/android-34/android.jar
+OUT=/tmp/sigil-build
+rm -rf "$OUT"; mkdir -p "$OUT/deps" "$OUT/classes"
+
+# deps (test + compile-only xposed api)
+curl -sSL -o "$OUT/deps/junit.jar" https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar
+curl -sSL -o "$OUT/deps/hamcrest.jar" https://repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
+curl -sSL -o "$OUT/deps/xposed-api.jar" https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar
+ls -la "$OUT/deps"
+
+# aidl -> java
+mkdir -p "$OUT/aidl"
+"$BT/aidl" -p"$SDK/platforms/android-34/framework.aidl" -I protocol/src/main/aidl -o "$OUT/aidl" \
+  protocol/src/main/aidl/io/github/fahadbinhussain/sigil/protocol/ISigilProvider.aidl
+
+# protocol classes
+find protocol/src/main/java "$OUT/aidl" -name '*.java' > "$OUT/protocol-sources.txt"
+javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d "$OUT/classes/protocol" @"$OUT/protocol-sources.txt"
+echo "protocol compiled"
+
+# unit tests (pure java)
+find protocol/src/test/java -name '*.java' > "$OUT/test-sources.txt"
+javac -encoding UTF-8 -cp "$OUT/classes/protocol:$OUT/deps/junit.jar" -d "$OUT/classes/test" @"$OUT/test-sources.txt"
+java -cp "$OUT/classes/protocol:$OUT/classes/test:$OUT/deps/junit.jar:$OUT/deps/hamcrest.jar" \
+  org.junit.runner.JUnitCore \
+  io.github.fahadbinhussain.sigil.protocol.SafeParcelTest \
+  io.github.fahadbinhussain.sigil.protocol.WebAuthnTest
+
+build_app() {
+  local module=$1 name=$2 extra_cp=$3
+  local work="$OUT/$name"
+  mkdir -p "$work/gen" "$work/classes" "$work/res-compiled"
+  if [ -d "$module/src/main/res" ]; then
+    "$BT/aapt2" compile --dir "$module/src/main/res" -o "$work/res-compiled"
+  fi
+  local res_args=()
+  for f in "$work"/res-compiled/*.flat; do [ -e "$f" ] && res_args+=("$f"); done
+  "$BT/aapt2" link -o "$work/base.apk" -I "$ANDROID_JAR" \
+    --manifest "$module/src/main/AndroidManifest.xml" \
+    --java "$work/gen" --min-sdk-version 28 --target-sdk-version 33 \
+    --version-code 1 --version-name 0.1.0-spike \
+    "${res_args[@]}"
+  find "$module/src/main/java" "$work/gen" -name '*.java' > "$work/sources.txt"
+  javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR:$OUT/classes/protocol$extra_cp" \
+    -d "$work/classes" @"$work/sources.txt"
+  # dex app + protocol classes
+  mkdir -p "$work/dex"
+  (cd "$work/classes" && find . -name '*.class' | sed 's#^\./##') > "$work/class-list.txt"
+  (cd "$OUT/classes/protocol" && find . -name '*.class' | sed 's#^\./##') > "$work/protocol-class-list.txt"
+  "$BT/d8" --lib "$ANDROID_JAR" --min-api 28 --output "$work/dex" \
+    $(sed "s#^#$work/classes/#" "$work/class-list.txt") \
+    $(sed "s#^#$OUT/classes/protocol/#" "$work/protocol-class-list.txt")
+  cp "$work/base.apk" "$work/unsigned.apk"
+  (cd "$work/dex" && zip -q "$work/unsigned.apk" classes.dex)
+  if [ -d "$module/src/main/assets" ]; then
+    (cd "$module/src/main" && zip -qr "$work/unsigned.apk" assets)
+  fi
+  echo "$name packaged"
+}
+
+build_app framework sigil-framework ":$OUT/deps/xposed-api.jar"
+build_app dummy-provider sigil-dummy-provider ""
+
+# debug signing key (throwaway, spike only)
+if [ ! -f "$OUT/debug.keystore" ]; then
+  keytool -genkeypair -keystore "$OUT/debug.keystore" -storepass android -keypass android \
+    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+fi
+mkdir -p dist
+for name in sigil-framework sigil-dummy-provider; do
+  "$BT/zipalign" -f 4 "$OUT/$name/unsigned.apk" "$OUT/$name/aligned.apk"
+  "$BT/apksigner" sign --ks "$OUT/debug.keystore" --ks-pass pass:android \
+    --out "dist/$name-0.1.0-spike.apk" "$OUT/$name/aligned.apk"
+  "$BT/apksigner" verify --print-certs "dist/$name-0.1.0-spike.apk" | head -2
+done
+ls -la dist/
+sha256sum dist/*.apk

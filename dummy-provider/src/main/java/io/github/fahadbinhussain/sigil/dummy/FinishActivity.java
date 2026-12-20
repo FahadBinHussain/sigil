@@ -1,0 +1,195 @@
+package io.github.fahadbinhussain.sigil.dummy;
+
+import android.app.Activity;
+import android.app.KeyguardManager;
+import android.content.Intent;
+import android.os.Bundle;
+import android.util.Log;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import io.github.fahadbinhussain.sigil.protocol.SigilProtocol;
+import io.github.fahadbinhussain.sigil.protocol.WebAuthn;
+import java.security.Signature;
+import java.util.Arrays;
+
+/**
+ * Finish phase: origin re-check, user verification (device credential when a
+ * lock screen exists; loud UP-only warning when it does not), then sign
+ * inside this app. The private key never leaves the provider.
+ */
+public class FinishActivity extends Activity {
+    private static final String TAG = "SigilDummy";
+    private static final int REQ_DEVICE_CREDENTIAL = 7;
+    // "sigil dummy provider" aaguid, fixed for the spike.
+    private static final byte[] AAGUID = {
+            0x73, 0x69, 0x67, 0x69, 0x6c, 0x2d, 0x64, 0x75,
+            0x6d, 0x6d, 0x79, 0x2d, 0x70, 0x72, 0x6f, 0x76};
+
+    private Bundle request;
+    private boolean create;
+    private TextView status;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        create = SigilProtocol.ACTION_FINISH_CREATE.equals(getIntent().getAction());
+        request = getIntent().getExtras();
+        String rpId = request.getString(SigilProtocol.KEY_RP_ID);
+        String origin = request.getString(SigilProtocol.KEY_ORIGIN);
+        Log.i(TAG, "finish open create=" + create + " rpId=" + rpId + " origin=" + origin);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(48, 48, 48, 48);
+        TextView title = new TextView(this);
+        title.setText(create ? "create passkey in dummy vault" : "sign in with dummy passkey");
+        title.setTextSize(20);
+        root.addView(title);
+        TextView detail = new TextView(this);
+        detail.setText("site: " + rpId + "\norigin: " + origin
+                + "\nuser verification requested: "
+                + request.getString(SigilProtocol.KEY_USER_VERIFICATION));
+        root.addView(detail);
+        status = new TextView(this);
+        root.addView(status);
+
+        if (!WebAuthn.originMatchesRpId(origin, rpId)) {
+            status.setText("ORIGIN MISMATCH — refusing to sign. origin=" + origin
+                    + " rpId=" + rpId);
+            Log.e(TAG, "origin mismatch refused origin=" + origin + " rpId=" + rpId);
+            Button close = new Button(this);
+            close.setText("close");
+            close.setOnClickListener(v -> fail(SigilProtocol.ERR_ORIGIN_MISMATCH,
+                    "origin " + origin + " does not match rpId " + rpId));
+            root.addView(close);
+            setContentView(root);
+            return;
+        }
+
+        Button confirm = new Button(this);
+        confirm.setText(create ? "create dummy passkey" : "sign with dummy key");
+        confirm.setOnClickListener(v -> verifyThenSign());
+        root.addView(confirm);
+        Button cancel = new Button(this);
+        cancel.setText("cancel");
+        cancel.setOnClickListener(v -> {
+            setResult(RESULT_CANCELED);
+            finish();
+        });
+        root.addView(cancel);
+        setContentView(root);
+    }
+
+    private void verifyThenSign() {
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        if (keyguard != null && keyguard.isDeviceSecure()) {
+            Intent confirm = keyguard.createConfirmDeviceCredentialIntent(
+                    "verify to use dummy passkey",
+                    request.getString(SigilProtocol.KEY_RP_ID));
+            if (confirm != null) {
+                startActivityForResult(confirm, REQ_DEVICE_CREDENTIAL);
+                return;
+            }
+        }
+        status.setText("WARNING: no lock screen — signing with user-presence only, "
+                + "no user verification. Dummy keys only.");
+        Log.w(TAG, "no secure lock screen: UP-only signing for dummy key");
+        sign(false);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_DEVICE_CREDENTIAL) return;
+        if (resultCode == RESULT_OK) {
+            sign(true);
+        } else {
+            fail(SigilProtocol.ERR_UV_FAILED, "device credential not confirmed");
+        }
+    }
+
+    private void sign(boolean userVerified) {
+        try {
+            String rpId = request.getString(SigilProtocol.KEY_RP_ID);
+            String origin = request.getString(SigilProtocol.KEY_ORIGIN);
+            byte[] challenge = request.getByteArray(SigilProtocol.KEY_CHALLENGE);
+            int flags = WebAuthn.FLAG_UP | (userVerified ? WebAuthn.FLAG_UV : 0);
+            DummyStore store = new DummyStore(this);
+            Intent result = new Intent();
+
+            if (create) {
+                String userName = request.getString(SigilProtocol.KEY_USER_NAME, "");
+                byte[] userHandle = request.getByteArray(SigilProtocol.KEY_USER_ID);
+                DummyStore.Credential cred = store.create(rpId, userName, userHandle);
+                byte[] cose = WebAuthn.coseEs256PublicKey(
+                        cred.publicKey.getW().getAffineX().toByteArray(),
+                        cred.publicKey.getW().getAffineY().toByteArray());
+                byte[] authData = WebAuthn.authenticatorDataWithAttested(
+                        rpId, flags, 0, AAGUID, cred.id, cose);
+                byte[] clientDataJson = WebAuthn.clientDataJson(
+                        "webauthn.create", challenge, origin);
+                result.putExtra(SigilProtocol.KEY_CREDENTIAL_ID, cred.id);
+                result.putExtra(SigilProtocol.KEY_CLIENT_DATA_JSON, clientDataJson);
+                result.putExtra(SigilProtocol.KEY_ATTESTATION_OBJECT,
+                        WebAuthn.attestationObjectNone(authData));
+                Log.i(TAG, "created dummy credential for rpId=" + rpId
+                        + " uv=" + userVerified);
+            } else {
+                String entryId = request.getString(SigilProtocol.KEY_ENTRY_ID);
+                DummyStore.Credential chosen = null;
+                for (DummyStore.Credential cred : store.all()) {
+                    if (cred.rpId.equals(rpId)
+                            && WebAuthn.base64Url(cred.id).equals(entryId)) {
+                        chosen = cred;
+                        break;
+                    }
+                }
+                if (chosen == null) {
+                    fail(SigilProtocol.ERR_NO_CREDENTIAL,
+                            "no dummy credential for entry " + entryId);
+                    return;
+                }
+                long signCount = chosen.signCount + 1;
+                byte[] authData = WebAuthn.authenticatorData(rpId, flags, signCount);
+                byte[] clientDataJson = WebAuthn.clientDataJson(
+                        "webauthn.get", challenge, origin);
+                byte[] signed = concat(authData, WebAuthn.sha256(clientDataJson));
+                Signature signer = Signature.getInstance("SHA256withECDSA");
+                signer.initSign(chosen.privateKey);
+                signer.update(signed);
+                byte[] signature = signer.sign();
+                store.bumpSignCount(chosen.id);
+                result.putExtra(SigilProtocol.KEY_CREDENTIAL_ID, chosen.id);
+                result.putExtra(SigilProtocol.KEY_CLIENT_DATA_JSON, clientDataJson);
+                result.putExtra(SigilProtocol.KEY_AUTHENTICATOR_DATA, authData);
+                result.putExtra(SigilProtocol.KEY_SIGNATURE, signature);
+                if (chosen.userHandle != null) {
+                    result.putExtra(SigilProtocol.KEY_USER_HANDLE, chosen.userHandle);
+                }
+                Log.i(TAG, "signed assertion rpId=" + rpId + " signCount=" + signCount
+                        + " uv=" + userVerified + " sigBytes=" + signature.length);
+            }
+            setResult(RESULT_OK, result);
+            finish();
+        } catch (Exception e) {
+            Log.e(TAG, "signing failed", e);
+            fail(SigilProtocol.ERR_INTERNAL, String.valueOf(e));
+        }
+    }
+
+    private void fail(String code, String message) {
+        Intent result = new Intent();
+        result.putExtra(SigilProtocol.KEY_ERROR_CODE, code);
+        result.putExtra(SigilProtocol.KEY_ERROR_MESSAGE, message);
+        setResult(RESULT_OK, result);
+        finish();
+    }
+
+    private static byte[] concat(byte[] a, byte[] b) {
+        byte[] out = new byte[a.length + b.length];
+        System.arraycopy(a, 0, out, 0, a.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+}

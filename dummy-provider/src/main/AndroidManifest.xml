@@ -1,0 +1,39 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.fahadbinhussain.sigil.dummy">
+
+    <application
+        android:label="sigil dummy provider"
+        android:allowBackup="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".FinishActivity"
+            android:exported="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="io.github.fahadbinhussain.sigil.FINISH_GET" />
+                <action android:name="io.github.fahadbinhussain.sigil.FINISH_CREATE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".DummyProviderService"
+            android:exported="true"
+            android:label="sigil dummy provider">
+            <intent-filter>
+                <action android:name="io.github.fahadbinhussain.sigil.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="io.github.fahadbinhussain.sigil.provider_capabilities"
+                android:resource="@xml/provider_capabilities" />
+        </service>
+    </application>
+</manifest>
