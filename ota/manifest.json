@@ -1,0 +1,20 @@
+{
+  "apps": {
+    "io.github.fahadbinhussain.sigil": {
+      "versionName": "0.1.1-spike",
+      "versionCode": 2,
+      "minSupportedVersionCode": 1,
+      "sizeBytes": 45565,
+      "sha256": "16aced26071a7c3c6a05be11917be2c1c4eb145150502546f11f9c2842b9e39e",
+      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.1.1-spike/sigil-framework-0.1.1-spike.apk"
+    },
+    "io.github.fahadbinhussain.sigil.dummy": {
+      "versionName": "0.1.1-spike",
+      "versionCode": 2,
+      "minSupportedVersionCode": 1,
+      "sizeBytes": 37364,
+      "sha256": "d6addc299e04de564433094421b6a2cac0d7c3cffd8146e2064ce9e5cea24615",
+      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.1.1-spike/sigil-dummy-provider-0.1.1-spike.apk"
+    }
+  }
+}
