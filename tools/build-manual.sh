@@ -54,6 +54,8 @@ fi
 curl -sSL -o "$OUT/deps/junit.jar" https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar
 curl -sSL -o "$OUT/deps/hamcrest.jar" https://repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
 curl -sSL -o "$OUT/deps/xposed-api.jar" https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar
+curl -sSL -o "$OUT/deps/bcprov.jar" https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar
+curl -sSL -o "$OUT/deps/json.jar" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
 ls -la "$OUT/deps"
 
 # aidl -> java
@@ -75,13 +77,28 @@ java -cp "$OUT/classes/protocol${CP_SEP}$OUT/classes/test${CP_SEP}$OUT/deps/juni
   io.github.fahadbinhussain.sigil.protocol.WebAuthnTest \
   io.github.fahadbinhussain.sigil.protocol.OtaManifestTest
 
+# bitwarden provider core (pure java) + tests
+mkdir -p "$OUT/classes/provider-bitwarden"
+javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR${CP_SEP}$OUT/classes/protocol${CP_SEP}$OUT/deps/bcprov.jar${CP_SEP}$OUT/deps/json.jar" \
+  -d "$OUT/classes/provider-bitwarden" \
+  provider-bitwarden/src/main/java/io/github/fahadbinhussain/sigil/bitwarden/BwCrypto.java \
+  provider-bitwarden/src/main/java/io/github/fahadbinhussain/sigil/bitwarden/BwApi.java \
+  provider-bitwarden/src/main/java/io/github/fahadbinhussain/sigil/bitwarden/BwVault.java
+find provider-bitwarden/src/test/java -name '*.java' > "$OUT/provider-test-sources.txt"
+javac -encoding UTF-8 -cp "$OUT/classes/provider-bitwarden${CP_SEP}$OUT/deps/bcprov.jar${CP_SEP}$OUT/deps/json.jar${CP_SEP}$OUT/deps/junit.jar" \
+  -d "$OUT/classes/test" @"$OUT/provider-test-sources.txt"
+java -cp "$OUT/classes/provider-bitwarden${CP_SEP}$OUT/classes/test${CP_SEP}$OUT/deps/bcprov.jar${CP_SEP}$OUT/deps/json.jar${CP_SEP}$OUT/deps/junit.jar${CP_SEP}$OUT/deps/hamcrest.jar" \
+  org.junit.runner.JUnitCore \
+  io.github.fahadbinhussain.sigil.bitwarden.BwCryptoTest \
+  io.github.fahadbinhussain.sigil.bitwarden.BwVaultTest
+
 D8="$BT/d8"
 [ -f "$D8" ] || D8="$BT/d8.bat"
 APKSIGNER="$BT/apksigner"
 [ -f "$APKSIGNER" ] || APKSIGNER="$BT/apksigner.bat"
 
 build_app() {
-  local module=$1 name=$2 extra_cp=$3
+  local module=$1 name=$2 extra_cp=$3 extra_dex=${4:-}
   local work="$OUT/$name"
   mkdir -p "$work/gen" "$work/classes" "$work/res-compiled"
   if [ -d "$module/src/main/res" ]; then
@@ -103,7 +120,8 @@ build_app() {
   (cd "$OUT/classes/protocol" && find . -name '*.class' | sed 's#^\./##') | tr -d '\r' > "$work/protocol-class-list.txt"
   "$D8" --lib "$ANDROID_JAR" --min-api 28 --output "$work/dex" \
     $(sed "s#^#$work/classes/#" "$work/class-list.txt") \
-    $(sed "s#^#$OUT/classes/protocol/#" "$work/protocol-class-list.txt")
+    $(sed "s#^#$OUT/classes/protocol/#" "$work/protocol-class-list.txt") \
+    $extra_dex
   cp "$work/base.apk" "$work/unsigned.apk"
   (cd "$work/dex" && zip -q "$work/unsigned.apk" classes.dex)
   if [ -d "$module/src/main/assets" ]; then
@@ -114,14 +132,15 @@ build_app() {
 
 build_app framework sigil-framework "${CP_SEP}$OUT/deps/xposed-api.jar"
 build_app dummy-provider sigil-dummy-provider ""
+build_app provider-bitwarden sigil-bitwarden-provider "${CP_SEP}$OUT/deps/bcprov.jar" "$OUT/deps/bcprov.jar"
 
 # sign with the persistent key (checked above; never regenerated here)
 mkdir -p dist
-for name in sigil-framework sigil-dummy-provider; do
+for name in sigil-framework sigil-dummy-provider sigil-bitwarden-provider; do
   "$BT/zipalign" -f 4 "$OUT/$name/unsigned.apk" "$OUT/$name/aligned.apk"
   "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass "file:$KEYSTORE_PASS_FILE" \
     --out "dist/$name-$VERSION_NAME.apk" "$OUT/$name/aligned.apk"
   "$APKSIGNER" verify --print-certs "dist/$name-$VERSION_NAME.apk" | head -2
 done
-ls -la "dist/sigil-framework-$VERSION_NAME.apk" "dist/sigil-dummy-provider-$VERSION_NAME.apk"
-sha256sum "dist/sigil-framework-$VERSION_NAME.apk" "dist/sigil-dummy-provider-$VERSION_NAME.apk"
+ls -la dist/*-"$VERSION_NAME".apk
+sha256sum dist/*-"$VERSION_NAME".apk

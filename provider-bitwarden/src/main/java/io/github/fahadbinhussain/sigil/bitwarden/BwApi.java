@@ -80,7 +80,7 @@ public final class BwApi {
         return parseKdf(new JSONObject(r.body));
     }
 
-    static BwCrypto.KdfSettings parseKdf(JSONObject json) {
+    static BwCrypto.KdfSettings parseKdf(JSONObject json) throws Exception {
         JSONObject settings = optObjectIgnoreCase(json, "kdfSettings");
         if (settings != null) {
             String type = settings.optString("kdfType", "");
@@ -129,7 +129,7 @@ public final class BwApi {
         return parseToken(new JSONObject(r.body));
     }
 
-    static List<Integer> parseTwoFactorProviders(JSONObject json) {
+    static List<Integer> parseTwoFactorProviders(JSONObject json) throws Exception {
         List<Integer> out = new ArrayList<>();
         JSONArray arr = optArrayIgnoreCase(json, "TwoFactorProviders");
         if (arr != null) {
@@ -148,7 +148,7 @@ public final class BwApi {
         return parseToken(new JSONObject(r.body));
     }
 
-    static TokenResult parseToken(JSONObject json) {
+    static TokenResult parseToken(JSONObject json) throws Exception {
         TokenResult t = new TokenResult();
         t.accessToken = json.getString("access_token");
         t.refreshToken = json.optString("refresh_token", null);
@@ -241,36 +241,41 @@ public final class BwApi {
 
     // --- case-insensitive JSON helpers (server casing varies) -------------
 
-    static JSONObject optObjectIgnoreCase(JSONObject json, String key) {
-        for (String k : json.keySet()) {
+    static JSONObject optObjectIgnoreCase(JSONObject json, String key) throws Exception {
+        for (java.util.Iterator<String> it = json.keys(); it.hasNext(); ) {
+            String k = it.next();
             if (k.equalsIgnoreCase(key) && !json.isNull(k)) return json.getJSONObject(k);
         }
         return null;
     }
 
-    static JSONArray optArrayIgnoreCase(JSONObject json, String key) {
-        for (String k : json.keySet()) {
+    static JSONArray optArrayIgnoreCase(JSONObject json, String key) throws Exception {
+        for (java.util.Iterator<String> it = json.keys(); it.hasNext(); ) {
+            String k = it.next();
             if (k.equalsIgnoreCase(key) && !json.isNull(k)) return json.getJSONArray(k);
         }
         return null;
     }
 
-    static String optStringIgnoreCase(JSONObject json, String key) {
-        for (String k : json.keySet()) {
+    static String optStringIgnoreCase(JSONObject json, String key) throws Exception {
+        for (java.util.Iterator<String> it = json.keys(); it.hasNext(); ) {
+            String k = it.next();
             if (k.equalsIgnoreCase(key) && !json.isNull(k)) return json.getString(k);
         }
         return null;
     }
 
-    static int getIntIgnoreCase(JSONObject json, String key) {
-        for (String k : json.keySet()) {
+    static int getIntIgnoreCase(JSONObject json, String key) throws Exception {
+        for (java.util.Iterator<String> it = json.keys(); it.hasNext(); ) {
+            String k = it.next();
             if (k.equalsIgnoreCase(key)) return json.getInt(k);
         }
         throw new IllegalArgumentException("missing field " + key + " in server response");
     }
 
-    static int optIntIgnoreCase(JSONObject json, String key, int fallback) {
-        for (String k : json.keySet()) {
+    static int optIntIgnoreCase(JSONObject json, String key, int fallback) throws Exception {
+        for (java.util.Iterator<String> it = json.keys(); it.hasNext(); ) {
+            String k = it.next();
             if (k.equalsIgnoreCase(key) && !json.isNull(k)) return json.getInt(k);
         }
         return fallback;

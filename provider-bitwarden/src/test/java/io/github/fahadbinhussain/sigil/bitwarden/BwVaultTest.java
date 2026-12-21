@@ -105,7 +105,7 @@ public class BwVaultTest {
     }
 
     @Test
-    public void preloginShapesParse() {
+    public void preloginShapesParse() throws Exception {
         BwCrypto.KdfSettings a = BwApi.parseKdf(new JSONObject(
                 "{\"kdfSettings\":{\"kdfType\":\"Argon2id\",\"iterations\":3,"
                         + "\"memory\":64,\"parallelism\":4}}"));
@@ -118,7 +118,7 @@ public class BwVaultTest {
     }
 
     @Test
-    public void twoFactorProvidersParse() {
+    public void twoFactorProvidersParse() throws Exception {
         assertEquals(Arrays.asList(0, 1), BwApi.parseTwoFactorProviders(new JSONObject(
                 "{\"TwoFactorProviders\":[\"0\",\"1\"]}")));
     }

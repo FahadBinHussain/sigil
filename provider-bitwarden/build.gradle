@@ -18,4 +18,5 @@ android {
 
 dependencies {
     implementation project(':protocol')
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.78.1'
 }
