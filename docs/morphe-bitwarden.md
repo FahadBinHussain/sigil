@@ -330,3 +330,177 @@ raw files cited by path above), local clones `morphe-patches-ytm`,
 `okish-morphe-patches`, `anacreon-site`, this repo's protocol +
 `docs/provider-bitwarden.md`. unverified items are named in-line; nothing
 here was tested on a phone.
+
+## 6. spike 0 results — api 33 completion-manager binding (2026-12-21)
+
+verdict: **route a as designed in §3 (no bitwarden dex edits) is dead on
+api 33.** two independent api-34 gates sit in front of completion, either
+one alone kills it. route b (reflective internal calls) is **not** the
+next step yet: a route a' — same translator pattern plus fingerprint
+patches flipping exactly those two gates — is viable on paper and
+materially less fragile than route b. a' is unproven on a device; spike 1
+must prove it before any of §3 is built on it. evidence below is from the
+shipped apk dex, cross-checked against source at the same tag.
+
+### apk under test
+
+- official source only: github `bitwarden/android` release
+  `v2026.12.0-bwpm`, asset `com.x8bit.bitwarden-fdroid.apk` (fdroid
+  flavour exists upstream, no mirror needed), 100,464,191 bytes.
+- sha256 `d48b2ac731fa540de33a87e2949951985644cde3f49feb66c64e8886861a859a`
+  — matches both the release asset digest and the published
+  `com.x8bit.bitwarden-fdroid.apk-sha256.txt`.
+- aapt badging: package `com.x8bit.bitwarden`, versionCode 22118,
+  versionName 2026.12.0, minSdk 29, target/compile 37. two dex files
+  (7.79 MB + 6.58 MB), r8 minified: internal class names renamed
+  (`CredentialProviderCompletionManager` does not appear in dex at all),
+  manifest components and string constants kept.
+- `META-INF/androidx.credentials_credentials.version` = 1.6.0, but the
+  `androidx.credentials.provider.*` classes themselves are r8-renamed in
+  the shipped dex (only `providerevents` keeps its names). §3's "public
+  androidx classes already shipped in the apk" is therefore wrong as
+  stated: injected code cannot reference
+  `BeginGetPublicKeyCredentialRequest`/`PendingIntentHandler` by name in
+  the target process. the bundle **keys** survive as strings (below), so
+  the extension must either bundle its own androidx-credentials 1.6.0
+  copy (no name collision — bitwarden's copy is renamed) or build/read
+  the raw bundles itself.
+
+### gate 1 — intent parsing returns null below 34 (before completion)
+
+- source (`data/credentials/util/CredentialProviderIntentUtils.kt`): all
+  four parsers — `getCreateCredentialRequestOrNull`,
+  `getFido2AssertionRequestOrNull`, `getProviderGetPasswordRequestOrNull`,
+  `getGetCredentialsRequestOrNull` — start with
+  `if (!isBuildVersionAtLeast(UPSIDE_DOWN_CAKE)) return null`, before
+  `PendingIntentHandler.retrieve*` is ever called.
+- dex: the four parsers are inlined into the viewmodel,
+  `Lu12.a(Landroid/content/Intent;)V` (superclass `BaseViewModel`,
+  referenced from `CredentialProviderActivity.onCreate/onNewIntent`).
+  it contains one `const/16 v2, 34` reused by four
+  `invoke-static AndroidBuildUtilsKt.isBuildVersionAtLeast(I)Z` +
+  `if-eqz` skip-branch pairs (that helper name is kept unrenamed, and is
+  just `Build.VERSION.SDK_INT >= version`). on api 33 every parser is
+  skipped, no pending request is parked, and the trampoline launches
+  `MainActivity` as a plain launch. synthesized extras never reach
+  bitwarden's credential flow at all.
+- inside each parser, the androidx retrieve itself is bundle-shaped and
+  api-33-safe: `sget SDK_INT; if-lt 34` skips the framework path and
+  falls to `getBundleExtra("android.service.credentials.extra.CREATE_CREDENTIAL_REQUEST")`
+  (resp. `GET_CREDENTIAL_REQUEST`, `BEGIN_GET_CREDENTIAL_REQUEST`),
+  parsed from the androidx bundle inside. so the wire format works on
+  33 — only bitwarden's own gate refuses it. note the same `v2=34`
+  register feeds both the gate and this framework-vs-bundle compare:
+  patching the constant down would wrongly take the framework path on
+  33 (`android.service.credentials.*` classes do not exist there). a'
+  must patch the four `if-eqz` gate branches, not the constant.
+
+### gate 2 — completion manager binds to the no-op stub below 34
+
+- correction to §1/§4: the completion manager is **not** hilt-bound.
+  `CredentialProviderModule` (hilt, `SingletonComponent`) provides the
+  processor/manager/pending-intent-manager/request-manager with no
+  api-34 condition (processor provider is `@RequiresApi(S)`, annotation
+  only). completion is a compose `CompositionLocal`:
+  `LocalManagerProvider.createCredentialProviderCompletionManager(activity)`
+  returns `CredentialProviderCompletionManagerUnsupportedApiImpl` when
+  `!isBuildVersionAtLeast(UPSIDE_DOWN_CAKE)`, else
+  `CredentialProviderCompletionManagerImpl(activity)`.
+- dex (`classes2.dex`): interface `Le12;` with four methods
+  `a/b/c/d` (create/assert/password/begin-get results, renamed model
+  params). `Lf12;` implements it, holds an `Activity` field, and all
+  four methods call `Activity.setResult` + `finish` — the real impl.
+  `Lg12;` implements the same interface as a singleton object whose
+  four methods are each a single `return-void` — the unsupported stub,
+  confirmed in shipped code, not just source. binding site `Lox4.a`
+  (the `LocalManagerProvider` composable, `Le12;` parameter):
+  `const/16 v12, 34; invoke-static isBuildVersionAtLeast; if-nez` →
+  `new-instance Lf12;(activity)`, else `sget-object Lg12;->a`. on api
+  33 the stub is bound: even if a flow somehow reached a completion
+  call, it would return silently — no `setResult`, no `finish`, caller
+  hangs until timeout. this is exactly the §4 "biggest unknown", now
+  resolved against route a.
+- the real impl is itself api-33-safe at the bundle level: each method
+  checks `SDK_INT` and below 34 writes a plain `Bundle` under
+  `android.service.credentials.extra.GET_CREDENTIAL_RESPONSE` /
+  `CREATE_CREDENTIAL_RESPONSE` (exception variants likewise), with
+  androidx keys inside (`androidx.credentials.provider.extra.EXTRA_CREDENTIAL_TYPE/DATA`,
+  `androidx.credentials.BUNDLE_KEY_AUTHENTICATION_RESPONSE_JSON`,
+  `BUNDLE_KEY_REGISTRATION_RESPONSE_JSON`,
+  `CREATE_CREDENTIAL_EXCEPTION_TYPE/MESSAGE`). an extension can parse
+  that result on 33 with its own androidx copy or raw bundle reads.
+
+### trampoline, pending intents, extras contract
+
+- manifest (binary, aapt xmltree): `.CredentialProviderActivity`
+  `exported=false`, `launchMode=singleTop` (0x1), translucent theme,
+  intent-filter actions `...credentials.ACTION_CREATE_PASSKEY`,
+  `ACTION_GET_PASSKEY`, `ACTION_CREATE_PASSWORD`, `ACTION_GET_PASSWORD`,
+  `ACTION_UNLOCK_ACCOUNT`. same-app explicit launch from injected code
+  is fine; nothing external can drive it.
+- `CredentialManagerPendingIntentManagerImpl` builds explicit-component
+  pending intents to that activity with those actions (dex anchors:
+  `Lzq0.i` = get-passkey, `Lj12.invokeSuspend` = create-passkey/password,
+  unlock action string in `BitwardenCredentialProviderService.onBeginGetCredentialRequest`).
+  extras are plain strings: `user_id`, `credential_id`, `cipher_id`,
+  `uv_performed_during_unlock`.
+- required extras are a second, independent problem for §3: create
+  requires `user_id`; get-passkey requires `user_id` + `credential_id`
+  + `cipher_id`; unlock/begin-get requires `user_id` + a begin-get
+  bundle. injected code knows none of these pre-unlock. `user_id`
+  sourcing is an open spike-1 question (on-disk `UserStateJson` has
+  `activeUserId`; storage location/encryption unverified — do not
+  assume readable). get-passkey cannot be synthesized directly at all
+  without `cipher_id`; the only shaped path is the two-hop unlock flow
+  (begin-get → unlock ui → `completeProviderGetCredentialsRequest`
+  returns entries with their own pending intents → drive the chosen
+  entry's pending intent), which the extension would have to conduct
+  itself. §3's single-launch finish design does not survive this.
+
+### provider service + class loading on api 33
+
+- manifest declares legacy `com.x8bit.bitwarden.Autofill.CredentialProviderService`,
+  `exported=true`, `enabled=true`,
+  `permission=android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE`,
+  meta-data `android.credentials.provider` → `@xml/provider`. no
+  api-level `enabled` gating in the manifest; minSdk 29 means it
+  installs on 33 and the system simply never binds it (no credential
+  manager service framework pre-34).
+- `BitwardenAppComponentFactory.instantiateServiceCompat` (kept name,
+  dex-verified) throws `UnsupportedOperationException("The CredentialProviderService requires API 34 or higher.")`
+  for that component below 34, so
+  `BitwardenCredentialProviderService` (`@RequiresApi(34) @Keep`, name
+  kept in dex) is never instantiated or class-loaded in normal api-33
+  operation. trampoline/viewmodel/completion classes carry no
+  framework credential types in their signatures (intent/activity/
+  renamed androidx types only), so loading them on 33 is safe; the
+  framework-vs-bundle branches inside androidx code are `SDK_INT`-
+  guarded as shown above.
+
+### route a' shape (spike 1 candidate, not yet proven)
+
+1. fingerprint patch `Lu12.a`-equivalent: neutralize the four
+   `isBuildVersionAtLeast(34)` gate branches in the intent parsers.
+   anchors: kept helper name `AndroidBuildUtilsKt.isBuildVersionAtLeast`,
+   adjacent `const/16 34`, and the strings `uv_performed_during_unlock`
+   / `user_id` / `cipher_id` / `credential_id` in the same method.
+   other `const 34` + helper sites exist (tiles, authenticator bridge),
+   so the fingerprint must include that context and fail loudly unless
+   it matches exactly one method.
+2. fingerprint patch the `Lox4.a`-equivalent binding: force the
+   real-impl branch. anchors: `const/16 34` + helper call immediately
+   before a singleton-vs-`new Impl(Activity)` choice where both types
+   implement one 4-method interface and the singleton's methods are
+   bare `return-void`.
+3. extension bundles androidx-credentials 1.6.0 (pinned to the target's
+   version, anchor-checked per release) or speaks raw bundles; drives
+   create directly and get via the two-hop unlock flow; `user_id`
+   sourcing solved and named before building.
+4. everything else in §3 (caller verification, cert pinning, rename
+   side-by-side, private bundle) stands unchanged.
+
+if spike 1 shows the gates flip cleanly and a test-account create/get
+completes on api 33, a' replaces route a and route b stays shelved. if
+the fingerprint anchors prove unstable or `user_id` cannot be sourced
+without reflective internals, that is the point where route b (or
+stopping) gets decided — with this evidence, not by guessing.
