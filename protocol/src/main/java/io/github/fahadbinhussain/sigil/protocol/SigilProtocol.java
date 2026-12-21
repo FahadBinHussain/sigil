@@ -30,6 +30,8 @@ public final class SigilProtocol {
     public static final String KEY_RP_NAME = "rpName";
     public static final String KEY_ORIGIN = "origin";
     public static final String KEY_CHALLENGE = "challenge";
+    /** SHA-256 of the browser's exact clientDataJSON bytes (Chrome overwrites response clientDataJSON). */
+    public static final String KEY_CLIENT_DATA_HASH = "clientDataHash";
     public static final String KEY_USER_VERIFICATION = "userVerification";
     public static final String KEY_MEDIATION = "mediation";
     /** ArrayList<byte[]> of allowed credential ids (get; may be empty). */

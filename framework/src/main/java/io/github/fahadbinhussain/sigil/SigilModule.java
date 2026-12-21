@@ -231,6 +231,9 @@ public class SigilModule implements IXposedHookLoadPackage {
         Bundle request = new Bundle();
         request.putString(SigilProtocol.KEY_OPERATION, SigilProtocol.OP_GET);
         request.putByteArray(SigilProtocol.KEY_CHALLENGE, (byte[]) fieldValue(d6l, "b"));
+        if (args[2] instanceof byte[]) {
+            request.putByteArray(SigilProtocol.KEY_CLIENT_DATA_HASH, (byte[]) args[2]);
+        }
         request.putString(SigilProtocol.KEY_ORIGIN, origin);
         request.putString(SigilProtocol.KEY_RP_ID, (String) fieldValue(d6l, "d"));
         request.putSerializable(SigilProtocol.KEY_ALLOW_CREDENTIAL_IDS,
@@ -254,6 +257,9 @@ public class SigilModule implements IXposedHookLoadPackage {
         Bundle request = new Bundle();
         request.putString(SigilProtocol.KEY_OPERATION, SigilProtocol.OP_CREATE);
         request.putByteArray(SigilProtocol.KEY_CHALLENGE, (byte[]) fieldValue(z5l, "d"));
+        if (args[3] instanceof byte[]) {
+            request.putByteArray(SigilProtocol.KEY_CLIENT_DATA_HASH, (byte[]) args[3]);
+        }
         request.putString(SigilProtocol.KEY_ORIGIN, origin);
 
         Object rp = fieldValue(z5l, "b"); // e6l

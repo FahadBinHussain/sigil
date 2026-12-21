@@ -154,7 +154,9 @@ public class FinishActivity extends Activity {
                 byte[] authData = WebAuthn.authenticatorData(rpId, flags, signCount);
                 byte[] clientDataJson = WebAuthn.clientDataJson(
                         "webauthn.get", challenge, origin);
-                byte[] signed = concat(authData, WebAuthn.sha256(clientDataJson));
+                byte[] clientDataHash = request.getByteArray(SigilProtocol.KEY_CLIENT_DATA_HASH);
+                byte[] signed = concat(authData,
+                        clientDataHash != null ? clientDataHash : WebAuthn.sha256(clientDataJson));
                 Signature signer = Signature.getInstance("SHA256withECDSA");
                 signer.initSign(chosen.privateKey);
                 signer.update(signed);
@@ -168,7 +170,9 @@ public class FinishActivity extends Activity {
                     result.putExtra(SigilProtocol.KEY_USER_HANDLE, chosen.userHandle);
                 }
                 Log.i(TAG, "signed assertion rpId=" + rpId + " signCount=" + signCount
-                        + " uv=" + userVerified + " sigBytes=" + signature.length);
+                        + " uv=" + userVerified + " sigBytes=" + signature.length
+                        + " clientDataHashSource="
+                        + (clientDataHash != null ? "browser" : "local"));
             }
             setResult(RESULT_OK, result);
             finish();
