@@ -1,28 +1,28 @@
 {
   "apps": {
     "io.github.fahadbinhussain.sigil": {
-      "versionName": "0.2.1",
-      "versionCode": 7,
+      "versionName": "0.2.2",
+      "versionCode": 8,
       "minSupportedVersionCode": 1,
-      "sizeBytes": 45565,
-      "sha256": "5d444c5069e044cd543d10e4a5d063db7e97edac35e97e59d2bae659df1c5114",
-      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.2.1/sigil-framework-0.2.1.apk"
+      "sizeBytes": 61949,
+      "sha256": "76188c588ecd96d33eb281c2528f30a1ed45f5b2b2860d5e3dd0cf98cad98eb3",
+      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.2.2/sigil-framework-0.2.2.apk"
     },
     "io.github.fahadbinhussain.sigil.dummy": {
-      "versionName": "0.2.1",
-      "versionCode": 7,
+      "versionName": "0.2.2",
+      "versionCode": 8,
       "minSupportedVersionCode": 1,
       "sizeBytes": 37364,
-      "sha256": "e201409c755ba4c4dd34130b472075ef2b9003d87aa5ac62fe40b612b70e9113",
-      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.2.1/sigil-dummy-provider-0.2.1.apk"
+      "sha256": "b1c3242ddb772d38dd35c1e1ebbfdcf22ffda90d186042a64c256b6fdf375dfe",
+      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.2.2/sigil-dummy-provider-0.2.2.apk"
     },
     "io.github.fahadbinhussain.sigil.bitwarden": {
-      "versionName": "0.2.1",
-      "versionCode": 7,
+      "versionName": "0.2.2",
+      "versionCode": 8,
       "minSupportedVersionCode": 1,
       "sizeBytes": 1774149,
-      "sha256": "d4031ce91e8b7a5c0522581071535f59b3e104864df7d958469951796ba71ea7",
-      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.2.1/sigil-bitwarden-provider-0.2.1.apk"
+      "sha256": "d3713d01df7f781b7b5e5c61d1e2c2129555aae55d4e83816e10953417072783",
+      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.2.2/sigil-bitwarden-provider-0.2.2.apk"
     }
   }
 }
