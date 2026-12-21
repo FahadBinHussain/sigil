@@ -63,7 +63,8 @@ bash tools/build-manual.sh
 FRAMEWORK_APK="dist/sigil-framework-$VERSION_NAME.apk"
 DUMMY_APK="dist/sigil-dummy-provider-$VERSION_NAME.apk"
 BITWARDEN_APK="dist/sigil-bitwarden-provider-$VERSION_NAME.apk"
-for apk in "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK"; do
+SAMPLE_APK="dist/sigil-sample-$VERSION_NAME.apk"
+for apk in "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK" "$SAMPLE_APK"; do
   if [ ! -f "$apk" ]; then
     echo "ERROR: expected build output $apk is missing" >&2
     exit 1
@@ -79,11 +80,11 @@ git push
 # manifest get pointed at them
 if gh release view "$TAG" >/dev/null 2>&1; then
   echo "release $TAG exists, replacing assets"
-  gh release upload "$TAG" "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK" --clobber
+  gh release upload "$TAG" "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK" "$SAMPLE_APK" --clobber
 else
-  gh release create "$TAG" "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK" \
+  gh release create "$TAG" "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK" "$SAMPLE_APK" \
     --title "sigil $VERSION_NAME" \
-    --notes "sigil $VERSION_NAME (versionCode $NEW_CODE). framework + dummy + bitwarden provider APKs; installed apps update in-app via ota/manifest.json."
+    --notes "sigil $VERSION_NAME (versionCode $NEW_CODE). framework + dummy + bitwarden provider + sample app APKs; installed apps update in-app via ota/manifest.json. sample app is a native passkey test app, no ota."
 fi
 RELEASE_URL=$(gh release view "$TAG" --json url -q .url)
 echo "release: $RELEASE_URL"
@@ -128,7 +129,7 @@ curl -sSL "$MANIFEST_URL?ts=$(date +%s)" | grep -q "\"versionCode\": $NEW_CODE" 
   echo "ERROR: live manifest does not show versionCode $NEW_CODE yet (CDN cache?)" >&2
   exit 1
 }
-for apk in "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK"; do
+for apk in "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK" "$SAMPLE_APK"; do
   url="https://github.com/FahadBinHussain/sigil/releases/download/$TAG/$(basename "$apk")"
   code=$(curl -sIL -o /dev/null -w '%{http_code}' "$url")
   echo "download check $url -> HTTP $code"

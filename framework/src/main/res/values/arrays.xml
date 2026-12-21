@@ -5,5 +5,7 @@
         <item>com.chrome.beta</item>
         <item>com.chrome.dev</item>
         <item>com.chrome.canary</item>
+        <!-- native surface: opt-in per app in Vector scope + framework allowlist -->
+        <item>io.github.fahadbinhussain.sigil.sample</item>
     </string-array>
 </resources>

@@ -93,6 +93,21 @@ java -cp "$OUT/classes/provider-bitwarden${CP_SEP}$OUT/classes/test${CP_SEP}$OUT
   io.github.fahadbinhussain.sigil.bitwarden.BwVaultTest
 
 
+# framework native-adapter pure-java tests (requestJson/origin/assetlinks)
+mkdir -p "$OUT/classes/framework-pure"
+javac -encoding UTF-8 -source 17 -target 17 -cp "$OUT/deps/json.jar" \
+  -d "$OUT/classes/framework-pure" \
+  framework/src/main/java/io/github/fahadbinhussain/sigil/NativeRequest.java \
+  framework/src/main/java/io/github/fahadbinhussain/sigil/AssetLinks.java \
+  framework/src/main/java/io/github/fahadbinhussain/sigil/NativeAllowlist.java \
+  framework/src/main/java/io/github/fahadbinhussain/sigil/NativeProtocol.java
+find framework/src/test/java -name '*.java' > "$OUT/framework-test-sources.txt"
+javac -encoding UTF-8 -cp "$OUT/classes/framework-pure${CP_SEP}$OUT/deps/json.jar${CP_SEP}$OUT/deps/junit.jar" \
+  -d "$OUT/classes/test" @"$OUT/framework-test-sources.txt"
+java -cp "$OUT/classes/framework-pure${CP_SEP}$OUT/classes/test${CP_SEP}$OUT/deps/json.jar${CP_SEP}$OUT/deps/junit.jar${CP_SEP}$OUT/deps/hamcrest.jar" \
+  org.junit.runner.JUnitCore \
+  io.github.fahadbinhussain.sigil.NativeAdapterTest
+
 D8="$BT/d8"
 [ -f "$D8" ] || D8="$BT/d8.bat"
 APKSIGNER="$BT/apksigner"

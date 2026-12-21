@@ -33,6 +33,14 @@
             android:exported="false" />
 
         <receiver
+            android:name=".NativeConfigReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.fahadbinhussain.sigil.QUERY_NATIVE_CONFIG" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".LogReceiver"
             android:exported="true">
             <intent-filter>
