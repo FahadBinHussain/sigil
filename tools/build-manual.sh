@@ -3,13 +3,25 @@
 # Used because the Gradle daemon cannot connect in this VM right now;
 # the Gradle build files in the repo remain the canonical build.
 set -euo pipefail
-cd ~/workspace/sigil
-export JAVA_HOME=$HOME/workspace/toolchain/jdk17
-export PATH=$JAVA_HOME/bin:$PATH
-SDK=$HOME/workspace/toolchain/android-sdk
-BT=$SDK/build-tools/34.0.0
-ANDROID_JAR=$SDK/platforms/android-34/android.jar
-OUT=/tmp/sigil-build
+cd "$(dirname "$0")/.."
+export JAVA_HOME="${JAVA_HOME:-$HOME/workspace/toolchain/jdk17}"
+export PATH="$JAVA_HOME/bin:$PATH"
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/workspace/toolchain/android-sdk}}"
+BT="$SDK/build-tools/34.0.0"
+ANDROID_JAR="$SDK/platforms/android-34/android.jar"
+OUT="${SIGIL_BUILD_OUT:-/tmp/sigil-build}"
+CP_SEP=":"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    CP_SEP=";"
+    OUT="$(cygpath -m "$OUT")"
+    SDK="$(cygpath -m "$SDK")"
+    BT="$SDK/build-tools/34.0.0"
+    ANDROID_JAR="$SDK/platforms/android-34/android.jar"
+    [ -n "${SIGIL_KEYSTORE:-}" ] && SIGIL_KEYSTORE="$(cygpath -m "$SIGIL_KEYSTORE")"
+    [ -n "${SIGIL_KEYSTORE_PASS_FILE:-}" ] && SIGIL_KEYSTORE_PASS_FILE="$(cygpath -m "$SIGIL_KEYSTORE_PASS_FILE")"
+    ;;
+esac
 rm -rf "$OUT"; mkdir -p "$OUT/deps" "$OUT/classes"
 
 # version: single source of truth, bumped by tools/release.sh
@@ -56,12 +68,17 @@ echo "protocol compiled"
 
 # unit tests (pure java)
 find protocol/src/test/java -name '*.java' > "$OUT/test-sources.txt"
-javac -encoding UTF-8 -cp "$OUT/classes/protocol:$OUT/deps/junit.jar" -d "$OUT/classes/test" @"$OUT/test-sources.txt"
-java -cp "$OUT/classes/protocol:$OUT/classes/test:$OUT/deps/junit.jar:$OUT/deps/hamcrest.jar" \
+javac -encoding UTF-8 -cp "$OUT/classes/protocol${CP_SEP}$OUT/deps/junit.jar" -d "$OUT/classes/test" @"$OUT/test-sources.txt"
+java -cp "$OUT/classes/protocol${CP_SEP}$OUT/classes/test${CP_SEP}$OUT/deps/junit.jar${CP_SEP}$OUT/deps/hamcrest.jar" \
   org.junit.runner.JUnitCore \
   io.github.fahadbinhussain.sigil.protocol.SafeParcelTest \
   io.github.fahadbinhussain.sigil.protocol.WebAuthnTest \
   io.github.fahadbinhussain.sigil.protocol.OtaManifestTest
+
+D8="$BT/d8"
+[ -f "$D8" ] || D8="$BT/d8.bat"
+APKSIGNER="$BT/apksigner"
+[ -f "$APKSIGNER" ] || APKSIGNER="$BT/apksigner.bat"
 
 build_app() {
   local module=$1 name=$2 extra_cp=$3
@@ -78,13 +95,13 @@ build_app() {
     --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
     "${res_args[@]}"
   find "$module/src/main/java" "$work/gen" -name '*.java' > "$work/sources.txt"
-  javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR:$OUT/classes/protocol$extra_cp" \
+  javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR${CP_SEP}$OUT/classes/protocol$extra_cp" \
     -d "$work/classes" @"$work/sources.txt"
   # dex app + protocol classes
   mkdir -p "$work/dex"
-  (cd "$work/classes" && find . -name '*.class' | sed 's#^\./##') > "$work/class-list.txt"
-  (cd "$OUT/classes/protocol" && find . -name '*.class' | sed 's#^\./##') > "$work/protocol-class-list.txt"
-  "$BT/d8" --lib "$ANDROID_JAR" --min-api 28 --output "$work/dex" \
+  (cd "$work/classes" && find . -name '*.class' | sed 's#^\./##') | tr -d '\r' > "$work/class-list.txt"
+  (cd "$OUT/classes/protocol" && find . -name '*.class' | sed 's#^\./##') | tr -d '\r' > "$work/protocol-class-list.txt"
+  "$D8" --lib "$ANDROID_JAR" --min-api 28 --output "$work/dex" \
     $(sed "s#^#$work/classes/#" "$work/class-list.txt") \
     $(sed "s#^#$OUT/classes/protocol/#" "$work/protocol-class-list.txt")
   cp "$work/base.apk" "$work/unsigned.apk"
@@ -95,16 +112,16 @@ build_app() {
   echo "$name packaged"
 }
 
-build_app framework sigil-framework ":$OUT/deps/xposed-api.jar"
+build_app framework sigil-framework "${CP_SEP}$OUT/deps/xposed-api.jar"
 build_app dummy-provider sigil-dummy-provider ""
 
 # sign with the persistent key (checked above; never regenerated here)
 mkdir -p dist
 for name in sigil-framework sigil-dummy-provider; do
   "$BT/zipalign" -f 4 "$OUT/$name/unsigned.apk" "$OUT/$name/aligned.apk"
-  "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "file:$KEYSTORE_PASS_FILE" \
+  "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass "file:$KEYSTORE_PASS_FILE" \
     --out "dist/$name-$VERSION_NAME.apk" "$OUT/$name/aligned.apk"
-  "$BT/apksigner" verify --print-certs "dist/$name-$VERSION_NAME.apk" | head -2
+  "$APKSIGNER" verify --print-certs "dist/$name-$VERSION_NAME.apk" | head -2
 done
 ls -la "dist/sigil-framework-$VERSION_NAME.apk" "dist/sigil-dummy-provider-$VERSION_NAME.apk"
 sha256sum "dist/sigil-framework-$VERSION_NAME.apk" "dist/sigil-dummy-provider-$VERSION_NAME.apk"
