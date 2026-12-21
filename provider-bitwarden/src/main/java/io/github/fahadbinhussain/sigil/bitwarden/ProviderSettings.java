@@ -23,6 +23,7 @@ public final class ProviderSettings {
     private static final String KEY_EMAIL = "email";
     private static final String KEY_ACCESS_TOKEN = "accessTokenEnc";
     private static final String KEY_REFRESH_TOKEN = "refreshTokenEnc";
+    private static final String KEY_ALLOW_LOCALHOST_HTTP = "allowLocalhostHttp";
     private static final String KEYSTORE_ALIAS = "sigil-bitwarden-token-key";
 
     private final SharedPreferences prefs;
@@ -65,6 +66,15 @@ public final class ProviderSettings {
     public String refreshToken() throws Exception {
         String enc = prefs.getString(KEY_REFRESH_TOKEN, null);
         return enc == null ? null : decrypt(enc);
+    }
+
+    /** Labelled test toggle: plain HTTP to localhost only (adb reverse). */
+    public boolean allowLocalhostHttp() {
+        return prefs.getBoolean(KEY_ALLOW_LOCALHOST_HTTP, false);
+    }
+
+    public void setAllowLocalhostHttp(boolean allow) {
+        prefs.edit().putBoolean(KEY_ALLOW_LOCALHOST_HTTP, allow).apply();
     }
 
     public void clearTokens() {

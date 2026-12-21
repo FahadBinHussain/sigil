@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command sigil release: bump versionCode, build both APKs, publish a
+# One-command sigil release: bump versionCode, build all APKs, publish a
 # GitHub Release, update ota/manifest.json, push. Installed apps then offer
 # the update in-app on next launch (see OtaUpdater).
 #
@@ -55,14 +55,15 @@ echo "minSupportedVersionCode: $FLOOR (previous floor $PREV_FLOOR)"
 # bump version everywhere it is recorded
 printf 'versionCode=%s\nversionName=%s\n' "$NEW_CODE" "$VERSION_NAME" > version.properties
 sed -i -E "s/versionCode [0-9]+/versionCode $NEW_CODE/; s/versionName '[^']*'/versionName '$VERSION_NAME'/" \
-  framework/build.gradle dummy-provider/build.gradle
+  framework/build.gradle dummy-provider/build.gradle provider-bitwarden/build.gradle
 
 # build both APKs (unit tests run inside; persistent signing key required)
 bash tools/build-manual.sh
 
 FRAMEWORK_APK="dist/sigil-framework-$VERSION_NAME.apk"
 DUMMY_APK="dist/sigil-dummy-provider-$VERSION_NAME.apk"
-for apk in "$FRAMEWORK_APK" "$DUMMY_APK"; do
+BITWARDEN_APK="dist/sigil-bitwarden-provider-$VERSION_NAME.apk"
+for apk in "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK"; do
   if [ ! -f "$apk" ]; then
     echo "ERROR: expected build output $apk is missing" >&2
     exit 1
@@ -70,7 +71,7 @@ for apk in "$FRAMEWORK_APK" "$DUMMY_APK"; do
 done
 
 # commit + push the version bump first, so the release tag points at it
-git add version.properties framework/build.gradle dummy-provider/build.gradle
+git add version.properties framework/build.gradle dummy-provider/build.gradle provider-bitwarden/build.gradle provider-bitwarden/build.gradle
 git commit -m "sigil $VERSION_NAME (code $NEW_CODE)"
 git push
 
@@ -78,11 +79,11 @@ git push
 # manifest get pointed at them
 if gh release view "$TAG" >/dev/null 2>&1; then
   echo "release $TAG exists, replacing assets"
-  gh release upload "$TAG" "$FRAMEWORK_APK" "$DUMMY_APK" --clobber
+  gh release upload "$TAG" "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK" --clobber
 else
-  gh release create "$TAG" "$FRAMEWORK_APK" "$DUMMY_APK" \
+  gh release create "$TAG" "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK" \
     --title "sigil $VERSION_NAME" \
-    --notes "sigil $VERSION_NAME (versionCode $NEW_CODE). framework + dummy provider APKs; installed apps update in-app via ota/manifest.json."
+    --notes "sigil $VERSION_NAME (versionCode $NEW_CODE). framework + dummy + bitwarden provider APKs; installed apps update in-app via ota/manifest.json."
 fi
 RELEASE_URL=$(gh release view "$TAG" --json url -q .url)
 echo "release: $RELEASE_URL"
@@ -90,7 +91,7 @@ echo "release: $RELEASE_URL"
 # write the OTA manifest with real size/sha256 of the built APKs
 mkdir -p ota
 VERSION_NAME="$VERSION_NAME" NEW_CODE="$NEW_CODE" FLOOR="$FLOOR" TAG="$TAG" \
-FRAMEWORK_APK="$FRAMEWORK_APK" DUMMY_APK="$DUMMY_APK" python3 - <<'PYEOF'
+FRAMEWORK_APK="$FRAMEWORK_APK" DUMMY_APK="$DUMMY_APK" BITWARDEN_APK="$BITWARDEN_APK" python3 - <<'PYEOF'
 import hashlib, json, os
 
 def entry(apk):
@@ -108,6 +109,7 @@ def entry(apk):
 manifest = {"apps": {
     "io.github.fahadbinhussain.sigil": entry(os.environ["FRAMEWORK_APK"]),
     "io.github.fahadbinhussain.sigil.dummy": entry(os.environ["DUMMY_APK"]),
+    "io.github.fahadbinhussain.sigil.bitwarden": entry(os.environ["BITWARDEN_APK"]),
 }}
 with open("ota/manifest.json", "w") as f:
     json.dump(manifest, f, indent=2)
@@ -126,7 +128,7 @@ curl -sSL "$MANIFEST_URL?ts=$(date +%s)" | grep -q "\"versionCode\": $NEW_CODE" 
   echo "ERROR: live manifest does not show versionCode $NEW_CODE yet (CDN cache?)" >&2
   exit 1
 }
-for apk in "$FRAMEWORK_APK" "$DUMMY_APK"; do
+for apk in "$FRAMEWORK_APK" "$DUMMY_APK" "$BITWARDEN_APK"; do
   url="https://github.com/FahadBinHussain/sigil/releases/download/$TAG/$(basename "$apk")"
   code=$(curl -sIL -o /dev/null -w '%{http_code}' "$url")
   echo "download check $url -> HTTP $code"

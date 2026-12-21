@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.util.Log;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -67,6 +68,13 @@ public class MainActivity extends Activity {
         twoFactorField.setVisibility(android.view.View.GONE);
         root.addView(twoFactorField);
 
+        CheckBox localhostToggle = new CheckBox(this);
+        localhostToggle.setText("TEST ONLY: allow plain HTTP to localhost (adb reverse)");
+        localhostToggle.setChecked(settings.allowLocalhostHttp());
+        localhostToggle.setOnCheckedChangeListener(
+                (v, checked) -> settings.setAllowLocalhostHttp(checked));
+        root.addView(localhostToggle);
+
         status = new TextView(this);
         status.setText(VaultSession.get().isUnlocked()
                 ? "unlocked, " + VaultSession.get().sync().credentials.size()
@@ -113,7 +121,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 BwVault.SyncResult sync = VaultSession.get().login(
-                        this, server, email, password, providerFinal, codeFinal, false);
+                        this, server, email, password, providerFinal, codeFinal, settings.allowLocalhostHttp());
                 Arrays.fill(password, '\0');
                 runOnUiThread(() -> status.setText("unlocked, " + sync.credentials.size()
                         + " passkey credential(s), " + sync.cipherCount + " cipher(s) synced"));

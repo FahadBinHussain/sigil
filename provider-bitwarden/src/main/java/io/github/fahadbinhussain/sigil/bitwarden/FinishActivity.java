@@ -127,7 +127,7 @@ public class FinishActivity extends Activity {
         new Thread(() -> {
             try {
                 VaultSession.get().login(this, settings.serverUrl(), settings.email(),
-                        password, providerFinal, codeFinal, false);
+                        password, providerFinal, codeFinal, settings.allowLocalhostHttp());
                 Arrays.fill(password, '\0');
                 runOnUiThread(this::verifyThenSign);
             } catch (BwApi.TwoFactorRequired e) {
@@ -216,8 +216,8 @@ public class FinishActivity extends Activity {
                     session.userKey(), session.sync().userId, rpId,
                     request.getString(SigilProtocol.KEY_RP_NAME),
                     userName, displayName, userHandle);
-            session.api(this, false).createCipher(session.accessToken(), created.cipherPayload);
-            session.resync(this, false);
+            session.api(this, new ProviderSettings(this).allowLocalhostHttp()).createCipher(session.accessToken(), created.cipherPayload);
+            session.resync(this, new ProviderSettings(this).allowLocalhostHttp());
             byte[] cose = WebAuthn.coseEs256PublicKey(
                     created.publicKey.getW().getAffineX().toByteArray(),
                     created.publicKey.getW().getAffineY().toByteArray());
@@ -262,7 +262,7 @@ public class FinishActivity extends Activity {
         byte[] signature = signer.sign();
         if (chosen.counter > 0) {
             try {
-                session.api(this, false).updateCipher(session.accessToken(), chosen.cipherId,
+                session.api(this, new ProviderSettings(this).allowLocalhostHttp()).updateCipher(session.accessToken(), chosen.cipherId,
                         BwVault.buildCounterUpdate(chosen, signCount));
             } catch (Exception e) {
                 Log.e(TAG, "counter write-back FAILED (assertion still returned): "
