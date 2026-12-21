@@ -23,6 +23,18 @@ proving two things before any framework commitment:
 
 either fails, the project stops there.
 
+## updates
+
+both apps self-update in-app (no manual reinstall during spike iteration):
+on launch each checks [ota/manifest.json](ota/manifest.json) on main, and if
+a newer versioncode exists it prompts, downloads the apk from this repo's
+github releases, verifies size + sha-256 against the manifest, and installs
+via packageinstaller with user action required. publishing is one command:
+`tools/release.sh <versionname>` (bumps versioncode, builds, releases,
+updates the manifest, pushes). builds are signed with one persistent key
+kept outside this repo — a different key cannot update-install, so the build
+fails loudly if that key is missing instead of generating a new one.
+
 ## docs
 
 - [plan](docs/plan.md) — research, existing-solutions sweep (nobody has built this; verified twice), architecture, security model, phasing.

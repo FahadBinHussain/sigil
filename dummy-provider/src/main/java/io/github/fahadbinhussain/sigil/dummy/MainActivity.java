@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import io.github.fahadbinhussain.sigil.protocol.OtaUpdater;
 import io.github.fahadbinhussain.sigil.protocol.WebAuthn;
 
 public class MainActivity extends Activity {
@@ -15,7 +16,7 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(48, 48, 48, 48);
         TextView title = new TextView(this);
-        title.setText("sigil dummy provider (spike)");
+        title.setText("sigil dummy provider (spike) " + versionLabel());
         title.setTextSize(20);
         root.addView(title);
         TextView body = new TextView(this);
@@ -32,5 +33,18 @@ public class MainActivity extends Activity {
         scroll.addView(body);
         root.addView(scroll);
         setContentView(root);
+        OtaUpdater.check(this);
+    }
+
+    private String versionLabel() {
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            long code = android.os.Build.VERSION.SDK_INT >= 28
+                    ? info.getLongVersionCode() : info.versionCode;
+            return info.versionName + " (code " + code + ")";
+        } catch (Exception e) {
+            return "unknown — " + e.getMessage();
+        }
     }
 }

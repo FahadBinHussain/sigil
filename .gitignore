@@ -8,3 +8,6 @@ local.properties
 *.iml
 *.idsig
 dist/
+*.keystore
+*.jks
+*.pass

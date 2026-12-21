@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import io.github.fahadbinhussain.sigil.protocol.OtaUpdater;
 import io.github.fahadbinhussain.sigil.protocol.SigilProtocol;
 import java.util.List;
 
@@ -29,7 +30,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView version = new TextView(this);
-        version.setText("version 0.1.0-spike");
+        version.setText("version " + versionLabel());
         version.setOnClickListener(v -> {
             if (++versionTaps >= 5) {
                 versionTaps = 0;
@@ -59,6 +60,19 @@ public class MainActivity extends Activity {
         root.addView(scroll);
         setContentView(root);
         render();
+        OtaUpdater.check(this);
+    }
+
+    private String versionLabel() {
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            long code = android.os.Build.VERSION.SDK_INT >= 28
+                    ? info.getLongVersionCode() : info.versionCode;
+            return info.versionName + " (code " + code + ")";
+        } catch (Exception e) {
+            return "unknown — " + e.getMessage();
+        }
     }
 
     @Override

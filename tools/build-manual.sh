@@ -12,6 +12,32 @@ ANDROID_JAR=$SDK/platforms/android-34/android.jar
 OUT=/tmp/sigil-build
 rm -rf "$OUT"; mkdir -p "$OUT/deps" "$OUT/classes"
 
+# version: single source of truth, bumped by tools/release.sh
+VERSION_CODE=$(sed -n 's/^versionCode=//p' version.properties)
+VERSION_NAME=$(sed -n 's/^versionName=//p' version.properties)
+if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+  echo "ERROR: version.properties must contain versionCode and versionName" >&2
+  exit 1
+fi
+echo "building sigil $VERSION_NAME (code $VERSION_CODE)"
+
+# signing key: ONE persistent keystore OUTSIDE the repo (public repo, no secrets).
+# Every build must use the same key or Android refuses update-installs.
+# If it is missing, FAIL LOUDLY — never silently generate a different key.
+KEYSTORE=${SIGIL_KEYSTORE:-$HOME/workspace/sigil-signing/sigil.keystore}
+KEYSTORE_PASS_FILE=${SIGIL_KEYSTORE_PASS_FILE:-$HOME/workspace/sigil-signing/keystore.pass}
+if [ ! -f "$KEYSTORE" ]; then
+  echo "ERROR: signing keystore not found at $KEYSTORE" >&2
+  echo "Restore it from the vault copy (sigil signing key) to that path, or set SIGIL_KEYSTORE." >&2
+  echo "Refusing to generate a new key: a new key cannot update-install over existing installs." >&2
+  exit 1
+fi
+if [ ! -f "$KEYSTORE_PASS_FILE" ]; then
+  echo "ERROR: keystore password file not found at $KEYSTORE_PASS_FILE" >&2
+  echo "Restore it from the vault copy, or set SIGIL_KEYSTORE_PASS_FILE." >&2
+  exit 1
+fi
+
 # deps (test + compile-only xposed api)
 curl -sSL -o "$OUT/deps/junit.jar" https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar
 curl -sSL -o "$OUT/deps/hamcrest.jar" https://repo1.maven.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
@@ -34,7 +60,8 @@ javac -encoding UTF-8 -cp "$OUT/classes/protocol:$OUT/deps/junit.jar" -d "$OUT/c
 java -cp "$OUT/classes/protocol:$OUT/classes/test:$OUT/deps/junit.jar:$OUT/deps/hamcrest.jar" \
   org.junit.runner.JUnitCore \
   io.github.fahadbinhussain.sigil.protocol.SafeParcelTest \
-  io.github.fahadbinhussain.sigil.protocol.WebAuthnTest
+  io.github.fahadbinhussain.sigil.protocol.WebAuthnTest \
+  io.github.fahadbinhussain.sigil.protocol.OtaManifestTest
 
 build_app() {
   local module=$1 name=$2 extra_cp=$3
@@ -48,7 +75,7 @@ build_app() {
   "$BT/aapt2" link -o "$work/base.apk" -I "$ANDROID_JAR" \
     --manifest "$module/src/main/AndroidManifest.xml" \
     --java "$work/gen" --min-sdk-version 28 --target-sdk-version 33 \
-    --version-code 1 --version-name 0.1.0-spike \
+    --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
     "${res_args[@]}"
   find "$module/src/main/java" "$work/gen" -name '*.java' > "$work/sources.txt"
   javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR:$OUT/classes/protocol$extra_cp" \
@@ -71,18 +98,13 @@ build_app() {
 build_app framework sigil-framework ":$OUT/deps/xposed-api.jar"
 build_app dummy-provider sigil-dummy-provider ""
 
-# debug signing key (throwaway, spike only)
-if [ ! -f "$OUT/debug.keystore" ]; then
-  keytool -genkeypair -keystore "$OUT/debug.keystore" -storepass android -keypass android \
-    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
-fi
+# sign with the persistent key (checked above; never regenerated here)
 mkdir -p dist
 for name in sigil-framework sigil-dummy-provider; do
   "$BT/zipalign" -f 4 "$OUT/$name/unsigned.apk" "$OUT/$name/aligned.apk"
-  "$BT/apksigner" sign --ks "$OUT/debug.keystore" --ks-pass pass:android \
-    --out "dist/$name-0.1.0-spike.apk" "$OUT/$name/aligned.apk"
-  "$BT/apksigner" verify --print-certs "dist/$name-0.1.0-spike.apk" | head -2
+  "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "file:$KEYSTORE_PASS_FILE" \
+    --out "dist/$name-$VERSION_NAME.apk" "$OUT/$name/aligned.apk"
+  "$BT/apksigner" verify --print-certs "dist/$name-$VERSION_NAME.apk" | head -2
 done
-ls -la dist/
-sha256sum dist/*.apk
+ls -la "dist/sigil-framework-$VERSION_NAME.apk" "dist/sigil-dummy-provider-$VERSION_NAME.apk"
+sha256sum "dist/sigil-framework-$VERSION_NAME.apk" "dist/sigil-dummy-provider-$VERSION_NAME.apk"

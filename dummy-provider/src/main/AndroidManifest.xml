@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.fahadbinhussain.sigil.dummy">
 
+    <!-- OTA self-update: fetch manifest/APK, install own update (user action required) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:label="sigil dummy provider"
         android:allowBackup="false">
@@ -23,6 +27,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name="io.github.fahadbinhussain.sigil.protocol.OtaInstallReceiver"
+            android:exported="false" />
 
         <service
             android:name=".DummyProviderService"
