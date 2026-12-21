@@ -101,6 +101,80 @@ public final class WebAuthn {
         return host.equals(rp) || host.endsWith("." + rp);
     }
 
+    public static final String NATIVE_ORIGIN_PREFIX = "android:apk-key-hash:";
+
+    /**
+     * The one origin check a provider runs before signing, for every surface.
+     *
+     * Chrome (surface absent or "chrome"): the https origin host must match
+     * the RP ID, as in originMatchesRpId.
+     *
+     * Native (surface exactly "native"): the origin must be the native
+     * android:apk-key-hash origin of the calling app, accepted ONLY when
+     * dalStatus is exactly "verified" (framework checked assetlinks for
+     * rpId + calling package + cert) or exactly "test-bypass" (labelled
+     * test RP, bannered in the picker), AND the origin hash equals the
+     * unpadded base64url of the callingCertSha256 fingerprint bytes.
+     * callingCertSha256 is itself SHA-256(calling cert) in colon-hex, so
+     * the expected origin is prefix + base64url(those 32 bytes) — the same
+     * value the framework builds as base64url(SHA-256(cert)).
+     *
+     * Anything else — unknown surface, missing/failed DAL, malformed or
+     * mismatched cert fingerprint, padded/extra origin characters, an
+     * https origin on the native surface, a native origin off it — fails
+     * closed: false, and the provider refuses with origin_mismatch.
+     * The origin string that passes here is used verbatim as the
+     * clientDataJSON origin; it is never rewritten.
+     */
+    public static boolean originAllowed(String origin, String rpId, String surface,
+            String dalStatus, String callingCertSha256) {
+        if (rpId == null || rpId.isEmpty() || origin == null) return false;
+        if (SigilProtocol.SURFACE_NATIVE.equals(surface)) {
+            if (!SigilProtocol.DAL_VERIFIED.equals(dalStatus)
+                    && !SigilProtocol.DAL_TEST_BYPASS.equals(dalStatus)) {
+                return false;
+            }
+            String expected = nativeOriginForCertSha256(callingCertSha256);
+            return expected != null && expected.equals(origin);
+        }
+        if (surface == null || SigilProtocol.SURFACE_CHROME.equals(surface)) {
+            return originMatchesRpId(origin, rpId);
+        }
+        return false;
+    }
+
+    /**
+     * Expected native origin for a callingCertSha256 fingerprint
+     * (colon-separated hex, case-insensitive, exactly 32 bytes), or null
+     * when the fingerprint is missing/malformed.
+     */
+    public static String nativeOriginForCertSha256(String callingCertSha256) {
+        byte[] fingerprint = parseFingerprint(callingCertSha256);
+        if (fingerprint == null) return null;
+        return NATIVE_ORIGIN_PREFIX + base64Url(fingerprint);
+    }
+
+    private static byte[] parseFingerprint(String fingerprint) {
+        if (fingerprint == null) return null;
+        String hex = fingerprint;
+        if (hex.length() == 95) {
+            // canonical colon-separated form: XX:XX:...:XX
+            for (int i = 2; i < 95; i += 3) {
+                if (hex.charAt(i) != ':') return null;
+            }
+            hex = hex.replace(":", "");
+        }
+        if (hex.length() != 64) return null;
+        byte[] out = new byte[32];
+        for (int i = 0; i < 32; i++) {
+            int hi = Character.digit(hex.charAt(i * 2), 16);
+            int lo = Character.digit(hex.charAt(i * 2 + 1), 16);
+            if (hi < 0 || lo < 0) return null;
+            out[i] = (byte) ((hi << 4) | lo);
+        }
+        return out;
+    }
+
     private static byte[] pad32(byte[] v) {
         if (v.length == 32) return v;
         byte[] out = new byte[32];

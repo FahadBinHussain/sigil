@@ -45,6 +45,21 @@ public final class SigilProtocol {
     public static final String KEY_ALGORITHMS = "algorithms";
     public static final String KEY_ENTRY_ID = "entryId";
 
+    // Native-surface request keys. Wire values must stay identical to the
+    // framework's NativeProtocol constants; providers read them from here so
+    // the native origin check below is shared, not copied per provider.
+    /** "native" for a native app request; absent/"chrome" for Chrome. */
+    public static final String KEY_SURFACE = "surface";
+    public static final String SURFACE_NATIVE = "native";
+    public static final String SURFACE_CHROME = "chrome";
+    public static final String KEY_CALLING_PACKAGE = "callingPackage";
+    /** Uppercase colon-separated SHA-256 fingerprint of the calling app cert. */
+    public static final String KEY_CALLING_CERT_SHA256 = "callingCertSha256";
+    /** "verified" (assetlinks) or "test-bypass" (labelled test RP only). */
+    public static final String KEY_DAL_STATUS = "dalStatus";
+    public static final String DAL_VERIFIED = "verified";
+    public static final String DAL_TEST_BYPASS = "test-bypass";
+
     // Query response bundle keys (provider -> framework).
     /** ArrayList<Bundle> of entries; empty means "not mine". */
     public static final String KEY_ENTRIES = "entries";

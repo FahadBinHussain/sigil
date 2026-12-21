@@ -212,18 +212,37 @@ Gradle files remain canonical.
   `sigil-test.invalid`), bannered in the picker and logged as
   `TEST RP BYPASS`, with `dalStatus=test-bypass` passed to the provider.
 
-### Known blocker + unproven (phone test next)
+### Provider native-origin check (implemented)
 
-- **Provider origin check**: current providers refuse any origin that is
-  not an https host matching the rpId (`WebAuthn.originMatchesRpId`), so
-  they will refuse native `android:apk-key-hash:` origins with
-  `origin_mismatch` — fail closed, expected until the provider slice
-  accepts native origins only when `surface=native`, `dalStatus` is
-  verified (or labelled test-bypass), and the origin hash matches
-  `callingCertSha256`. End-to-end native signing is blocked on that
-  provider change, deliberately not papered over in the framework.
+Both providers (dummy + bitwarden) now run the shared
+`WebAuthn.originAllowed(origin, rpId, surface, dalStatus,
+callingCertSha256)` in protocol/ before signing; the native bundle keys
+live in `SigilProtocol` with wire values identical to the framework's
+`NativeProtocol`. Rules, fail closed with loud `origin_mismatch`:
+
+- Chrome (surface absent or `chrome`): https origin host must match the
+  rpId (`originMatchesRpId`), unchanged. A native
+  `android:apk-key-hash:` origin is never accepted on this surface.
+- Native (surface exactly `native`): origin accepted ONLY when
+  `dalStatus` is exactly `verified` or exactly `test-bypass` (labelled
+  test RP) AND origin equals `android:apk-key-hash:` + unpadded
+  base64url of the `callingCertSha256` fingerprint bytes.
+  `callingCertSha256` is itself SHA-256(calling cert) in colon-hex, so
+  that expected origin is the same string the framework builds as
+  base64url(SHA-256(cert)) — it is not hashed a second time. Missing or
+  failed DAL, malformed/mismatched fingerprint, padded or suffixed
+  origin, https origin on the native surface, unknown surface: refused.
+- The accepted origin string goes into clientDataJSON verbatim, never
+  rewritten. Provider finish screens show surface + dalStatus (with a
+  TEST RP BYPASS label under test-bypass) and log the accepted native
+  origin; test-bypass signing is logged as a warning.
+- Unit matrix in protocol `WebAuthnTest` (accept/reject per surface,
+  dalStatus, fingerprint, origin spelling; clientDataJSON verbatim).
+
+### Unproven (phone test next)
+
 - Unproven on device: hook install in the sample, config broadcast,
-  picker round-trip, Google fallthrough from the sample, mixed/immediate
-  passthrough, DAL fetch against a real test RP, R8-renamed apps,
-  clientDataHash-supplying apps, GMS FIDO2 legacy surface, WebView/Auth
-  Tab surfaces.
+  picker round-trip, end-to-end native create/get signing, Google
+  fallthrough from the sample, mixed/immediate passthrough, DAL fetch
+  against a real test RP, R8-renamed apps, clientDataHash-supplying
+  apps, GMS FIDO2 legacy surface, WebView/Auth Tab surfaces.

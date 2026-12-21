@@ -91,6 +91,115 @@ public class WebAuthnTest {
         assertFalse(WebAuthn.originMatchesRpId("https://example.com", null));
     }
 
+    // callingCertSha256 fixture: SHA-256 fingerprint bytes 0x00..0x1f in
+    // canonical colon-hex; its base64url is the native origin hash part.
+    private static final String CERT_SHA256 =
+            "00:01:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F"
+            + ":10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F";
+    private static final String NATIVE_ORIGIN =
+            "android:apk-key-hash:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+
+    @Test
+    public void nativeOriginDerivation() {
+        assertEquals(NATIVE_ORIGIN, WebAuthn.nativeOriginForCertSha256(CERT_SHA256));
+        // no-colon and lowercase hex spellings of the same fingerprint bytes
+        assertEquals(NATIVE_ORIGIN, WebAuthn.nativeOriginForCertSha256(
+                CERT_SHA256.replace(":", "").toLowerCase()));
+        assertEquals(null, WebAuthn.nativeOriginForCertSha256(null));
+        assertEquals(null, WebAuthn.nativeOriginForCertSha256(""));
+        assertEquals(null, WebAuthn.nativeOriginForCertSha256("00:01:02"));
+        assertEquals(null, WebAuthn.nativeOriginForCertSha256(
+                CERT_SHA256.replace("0A", "ZZ")));
+        // colons in the wrong places are not a fingerprint
+        assertEquals(null, WebAuthn.nativeOriginForCertSha256(
+                ":" + CERT_SHA256.replace(":", "")));
+    }
+
+    @Test
+    public void originAllowedChromeSurface() {
+        // absent surface (Chrome bundle) and explicit chrome: https rule
+        assertTrue(WebAuthn.originAllowed(
+                "https://example.com", "example.com", null, null, null));
+        assertTrue(WebAuthn.originAllowed(
+                "https://login.example.com", "example.com", "chrome", null, null));
+        assertFalse(WebAuthn.originAllowed(
+                "https://example.com.evil.com", "example.com", null, null, null));
+        assertFalse(WebAuthn.originAllowed(
+                "https://notexample.com", "example.com", "chrome", null, null));
+        // a native origin is never accepted off the native surface, even
+        // with a verified dalStatus and a matching cert
+        assertFalse(WebAuthn.originAllowed(
+                NATIVE_ORIGIN, "example.com", null, "verified", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(
+                NATIVE_ORIGIN, "example.com", "chrome", "verified", CERT_SHA256));
+        // unknown surface fails closed even for a matching https origin
+        assertFalse(WebAuthn.originAllowed(
+                "https://example.com", "example.com", "webview", null, null));
+        assertFalse(WebAuthn.originAllowed(null, "example.com", null, null, null));
+        assertFalse(WebAuthn.originAllowed(
+                "https://example.com", null, null, null, null));
+        assertFalse(WebAuthn.originAllowed(
+                "https://example.com", "", null, null, null));
+    }
+
+    @Test
+    public void originAllowedNativeSurface() {
+        // the two accepted dalStatus values, exact strings only
+        assertTrue(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "verified", CERT_SHA256));
+        assertTrue(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "test-bypass", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", null, CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "failed", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "VERIFIED", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "test_bypass", CERT_SHA256));
+        // surface must be exactly "native"
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "Native", "verified", CERT_SHA256));
+        // cert fingerprint must be present, well-formed, and match the origin
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "verified", null));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "verified", ""));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "verified", "00:01:02"));
+        String otherCert = "FF" + CERT_SHA256.substring(2);
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "sigil-test.invalid",
+                "native", "verified", otherCert));
+        // origin must be the exact native origin string: no padding, no
+        // suffix, no case drift, no https origin on the native surface
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN + "=", "sigil-test.invalid",
+                "native", "verified", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN + "x", "sigil-test.invalid",
+                "native", "verified", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(
+                "android:apk-key-hash:aaecAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+                "sigil-test.invalid", "native", "verified", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed("https://sigil-test.invalid",
+                "sigil-test.invalid", "native", "verified", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(null, "sigil-test.invalid",
+                "native", "verified", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, null,
+                "native", "verified", CERT_SHA256));
+        assertFalse(WebAuthn.originAllowed(NATIVE_ORIGIN, "",
+                "native", "verified", CERT_SHA256));
+    }
+
+    @Test
+    public void nativeOriginVerbatimInClientDataJson() {
+        // providers pass the accepted origin string through untouched
+        String json = new String(WebAuthn.clientDataJson(
+                "webauthn.create", new byte[32], NATIVE_ORIGIN),
+                StandardCharsets.UTF_8);
+        assertTrue(json.contains("\"origin\":\"" + NATIVE_ORIGIN + "\""));
+    }
+
     @Test
     public void cborNegativeInt() {
         // -7 encodes as 0x26

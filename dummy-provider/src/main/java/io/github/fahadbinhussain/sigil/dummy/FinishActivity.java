@@ -48,26 +48,46 @@ public class FinishActivity extends Activity {
         title.setTextSize(20);
         root.addView(title);
         TextView detail = new TextView(this);
+        String surface = request.getString(SigilProtocol.KEY_SURFACE);
+        String dalStatus = request.getString(SigilProtocol.KEY_DAL_STATUS);
         detail.setText("site: " + rpId + "\norigin: " + origin
+                + (SigilProtocol.SURFACE_NATIVE.equals(surface)
+                        ? "\nsurface: native, dalStatus: " + dalStatus
+                                + (SigilProtocol.DAL_TEST_BYPASS.equals(dalStatus)
+                                        ? " (TEST RP BYPASS — assetlinks not verified)" : "")
+                        : "")
                 + "\nuser verification requested: "
                 + request.getString(SigilProtocol.KEY_USER_VERIFICATION));
         root.addView(detail);
         status = new TextView(this);
         root.addView(status);
 
-        if (!WebAuthn.originMatchesRpId(origin, rpId)) {
+        if (!WebAuthn.originAllowed(origin, rpId, surface, dalStatus,
+                request.getString(SigilProtocol.KEY_CALLING_CERT_SHA256))) {
             status.setText("ORIGIN MISMATCH — refusing to sign. origin=" + origin
-                    + " rpId=" + rpId);
-            Log.e(TAG, "origin mismatch refused origin=" + origin + " rpId=" + rpId);
+                    + " rpId=" + rpId + " surface=" + surface
+                    + " dalStatus=" + dalStatus);
+            Log.e(TAG, "origin mismatch refused origin=" + origin + " rpId=" + rpId
+                    + " surface=" + surface + " dalStatus=" + dalStatus);
             Button close = new Button(this);
             close.setText("close");
             close.setOnClickListener(v -> fail(SigilProtocol.ERR_ORIGIN_MISMATCH,
-                    "origin " + origin + " does not match rpId " + rpId));
+                    "origin " + origin + " not allowed for rpId " + rpId
+                            + " surface=" + surface + " dalStatus=" + dalStatus));
             root.addView(close);
             setContentView(root);
             return;
         }
 
+        if (SigilProtocol.SURFACE_NATIVE.equals(surface)) {
+            // origin passed the native check and goes into clientDataJSON verbatim
+            Log.i(TAG, "native origin accepted dalStatus=" + dalStatus
+                    + " origin=" + origin);
+            if (SigilProtocol.DAL_TEST_BYPASS.equals(dalStatus)) {
+                Log.w(TAG, "TEST RP BYPASS: signing under test-bypass dalStatus"
+                        + " for rpId=" + rpId);
+            }
+        }
         Button confirm = new Button(this);
         confirm.setText(create ? "create dummy passkey" : "sign with dummy key");
         confirm.setOnClickListener(v -> verifyThenSign());
