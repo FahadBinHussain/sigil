@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
 
         CheckBox localhostToggle = new CheckBox(this);
         localhostToggle.setText("TEST ONLY: allow plain HTTP to localhost (adb reverse)");
-        localhostToggle.setChecked(settings.allowLocalhostHttp());
+        localhostToggle.setChecked(new ProviderSettings(this).allowLocalhostHttp());
         localhostToggle.setOnCheckedChangeListener(
                 (v, checked) -> settings.setAllowLocalhostHttp(checked));
         root.addView(localhostToggle);
@@ -121,7 +121,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 BwVault.SyncResult sync = VaultSession.get().login(
-                        this, server, email, password, providerFinal, codeFinal, settings.allowLocalhostHttp());
+                        this, server, email, password, providerFinal, codeFinal, new ProviderSettings(this).allowLocalhostHttp());
                 Arrays.fill(password, '\0');
                 runOnUiThread(() -> status.setText("unlocked, " + sync.credentials.size()
                         + " passkey credential(s), " + sync.cipherCount + " cipher(s) synced"));
