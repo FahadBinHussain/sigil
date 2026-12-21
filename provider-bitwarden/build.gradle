@@ -1,0 +1,21 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'io.github.fahadbinhussain.sigil.bitwarden'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'io.github.fahadbinhussain.sigil.bitwarden'
+        minSdk 28
+        targetSdk 33
+        versionCode 5
+        versionName '0.1.4-spike'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation project(':protocol')
+}

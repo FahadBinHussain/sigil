@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mirrors Android 14 credential-provider capabilities shape. -->
+<credential-provider>
+    <capabilities>
+        <capability name="TYPE_PUBLIC_KEY_CREDENTIAL" />
+    </capabilities>
+    <algorithms>
+        <algorithm cose="-7" name="ES256" />
+    </algorithms>
+    <discoverable-credentials supported="true" />
+    <non-discoverable-credentials supported="true" />
+</credential-provider>
