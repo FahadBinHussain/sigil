@@ -2,7 +2,13 @@
 
 Date: 2026-12-20, revised same day per owner correction: **generalized, no hardcoding.**
 No relation to any single site, and not hardcoded to any single password manager.
-Status: research + plan only. Nothing built, nothing patched, no device touched.
+Scope clarified by owner 2026-12-21: **not Chrome-only — any app.** Sigil must work as a
+passkey provider for native Android apps too (Jetpack Credential Manager and GMS FIDO2
+request paths), not just browser WebAuthn. One picker, one provider protocol, transport
+adapters per surface (Chrome WebAuthn, native Credential Manager, GMS FIDO2); Vector scope
+is per-app opt-in, never inject-everywhere by default.
+Status: spike complete 2026-12-21 (v0.1.4-spike, all 5 on-device tests PASS in Chrome 151);
+post-spike phase = real provider integration + native-app adapter design.
 
 ## ELI5 summary
 
@@ -27,8 +33,10 @@ a provider protocol that password-manager apps implement.** It is not a Morphe-s
 (Android 13 gives apps no provider registration API — an app alone is never asked), and a
 Magisk backport of Android 14's Credential Manager is the worst route (section 3c).
 
-How it would work, in one breath: the Vector module hooks Chrome's WebAuthn request path
-before the request disappears into Play services, and hands the request to our framework app
+How it would work, in one breath: the Vector module hooks the passkey request path —
+Chrome's WebAuthn path in the browser, and the androidx.credentials / GMS FIDO2 client
+paths inside native apps (per-app opt-in scope) — before the request disappears into
+Play services, normalizes it into one internal protocol, and hands it to our framework app
 instead of (or alongside) Google. The framework asks every registered provider app "do you
 have a credential for this site?" — metadata only, no keys move. The user picks from a
 system-like picker sheet. The chosen provider app then does its own unlock + biometric check
