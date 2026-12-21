@@ -7,8 +7,8 @@ android {
         applicationId 'io.github.fahadbinhussain.sigil.dummy'
         minSdk 28
         targetSdk 33
-        versionCode 5
-        versionName '0.1.4-spike'
+        versionCode 6
+        versionName '0.2.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
