@@ -1,20 +1,20 @@
 {
   "apps": {
     "io.github.fahadbinhussain.sigil": {
-      "versionName": "0.1.3-spike",
-      "versionCode": 4,
+      "versionName": "0.1.4-spike",
+      "versionCode": 5,
       "minSupportedVersionCode": 1,
       "sizeBytes": 45551,
-      "sha256": "b31d8ec23b936bcc302df7419bc322a6e8c3dbdbb517c738ea86f5e7d17ae644",
-      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.1.3-spike/sigil-framework-0.1.3-spike.apk"
+      "sha256": "a8a97e3f78e82ab1be29495237692024fc4afda69d0fe11d0e07712cc608415d",
+      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.1.4-spike/sigil-framework-0.1.4-spike.apk"
     },
     "io.github.fahadbinhussain.sigil.dummy": {
-      "versionName": "0.1.3-spike",
-      "versionCode": 4,
+      "versionName": "0.1.4-spike",
+      "versionCode": 5,
       "minSupportedVersionCode": 1,
       "sizeBytes": 37357,
-      "sha256": "81025a99a06db97bddb30c6d8dd5b1256d639a0246c619dac74afc66d6ee0fa3",
-      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.1.3-spike/sigil-dummy-provider-0.1.3-spike.apk"
+      "sha256": "f78a21a28d1dc130418f97b03ac3f10260b8f971c6c59a3189ee5cb06ce36f4d",
+      "downloadUrl": "https://github.com/FahadBinHussain/sigil/releases/download/v0.1.4-spike/sigil-dummy-provider-0.1.4-spike.apk"
     }
   }
 }
