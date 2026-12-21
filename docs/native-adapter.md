@@ -118,3 +118,112 @@ in parallel, sample-app proof next batch.
 3. FIDO2 PendingIntent substitution + GMS parcel construction from module.
 4. get_login_creds-only vs both relations; legacy FIDO2 DAL enforcement.
 5. WebView/Auth Tab in-process surface on API 33.
+
+## Implementation (2026-12-21, slice B)
+
+Sample app (`sample-app/`, package `io.github.fahadbinhussain.sigil.sample`)
+is a third-party stand-in: Java only, no sigil dependency, only
+`androidx.credentials:credentials:1.3.0` +
+`credentials-play-services-auth:1.3.0`. Create/get/mixed/immediate buttons
+build requestJson in-app against a configurable rpId (default placeholder
+test RP `sigil-test.invalid`, reserved .invalid TLD, labelled on screen);
+result/error JSON is shown loudly. Manual build dexes a pinned runtime
+closure fetched from Google Maven (credentials, play-services-auth/fido,
+googleid, auth-base, auth-api-phone, base, basement, tasks, collection,
+annotation, kotlin-stdlib, coroutines); fragment/lifecycle/core-ktx that
+Gradle would also pull are not dexed — nothing on the passkey path loads
+them, and d8 missing-class warnings would name them if that changes.
+Gradle files remain canonical.
+
+### Sample dex evidence (dexdump of the built sample APK, unobfuscated)
+
+- 4,079 classes in one classes.dex; 430 `androidx/credentials/**` classes,
+  public names intact (no R8 in the sample build — see R8 caveat below).
+- `androidx/credentials/CredentialManagerImpl` methods:
+  `createCredentialAsync(Context, CreateCredentialRequest,
+  CancellationSignal, Executor, CredentialManagerCallback)`,
+  `getCredentialAsync(Context, GetCredentialRequest, ...)`,
+  `getCredentialAsync(Context, PrepareGetCredentialResponse$PendingGetCredentialHandle, ...)`,
+  `prepareGetCredentialAsync(GetCredentialRequest, ...)`,
+  `clearCredentialStateAsync(...)`, `createSettingsPendingIntent()`.
+- Suspend delegates to async: `CredentialManager.createCredential$suspendImpl`
+  bytecode builds a `CredentialManager$createCredential$2$callback$1`
+  wrapping the Continuation, then `invoke-interface
+  CredentialManager.createCredentialAsync(...)`; same shape for
+  `getCredential$suspendImpl` -> `getCredentialAsync`. So hooking the two
+  async impl methods covers Kotlin suspend callers too — no Continuation
+  handling needed in the module. The callback resumes the continuation
+  (result or exception) inside androidx code.
+- Play-services controllers present (82 classes under
+  `androidx/credentials/playservices/controllers/`):
+  `CreatePublicKeyCredential/CredentialProviderCreatePublicKeyCredentialController`
+  (`invokePlayServices`, `convertRequestToPlayServices`,
+  `convertResponseToCredentialManager`, `handleResponse$..._release`),
+  `BeginSignIn/CredentialProviderBeginSignInController`,
+  `GetSignInIntent/...`, `CreatePassword/...`, plus
+  `CredentialProviderPlayServicesImpl` and `HiddenActivity`. These are the
+  Google path; sigil hooks above them and invokes the original untouched
+  for fallthrough, so they keep working byte-for-byte.
+- Response/exception constructors are public:
+  `CreatePublicKeyCredentialResponse(String)`,
+  `PublicKeyCredential(String)`, `GetCredentialResponse(Credential)`,
+  cancellation/no-credential/interrupted exceptions take a CharSequence.
+- R8 caveat: the only consumer keep rule in the play-services-auth AAR is
+  `-keep class androidx.credentials.playservices.CredentialProviderPlayServicesImpl`.
+  A third-party app built with R8 may rename `CredentialManagerImpl` and
+  friends; the module then logs the absent anchor loudly and installs
+  nothing (Google untouched). Dex-scan discovery for renamed apps is
+  future work, not silently assumed.
+
+### Framework native adapter (as built)
+
+- Gate: Vector scope (per-app opt-in) AND framework allowlist. The module
+  hooks `Application#attach` in a scoped non-Chrome app, queries the
+  framework over an ordered broadcast (`NativeConfigReceiver`: allowlist,
+  test-RP list, cancel behavior), and installs Credential Manager hooks
+  only if the package is allowlisted. Default allowlist is test-only: the
+  sample package. Settings UI in the framework app edits all three;
+  scoped apps pick changes up on next process start (logged).
+- Intercept: single passkey create, or get with exactly one passkey
+  option. Mixed options, non-passkey creates, immediate
+  (`preferImmediatelyAvailableCredentials`) and conditional/prepare flows
+  pass through to the original untouched, logged. requestJson is parsed
+  strict-and-loud (`NativeRequest`); malformed JSON errors back to the
+  app instead of being swallowed.
+- Normalization: same SigilProtocol bundle as Chrome, plus
+  `surface=native`, `callingPackage`, `callingCertSha256`, raw
+  `requestJson`, `dalStatus`, `cancelBehavior`; origin =
+  `android:apk-key-hash:<unpadded base64url SHA-256 of calling cert>`.
+- Picker/result: module holds the original call un-invoked, launches the
+  picker, and receives the outcome on a one-shot token-suffixed
+  broadcast. No provider match -> automatic Google fallthrough (original
+  invoked exactly once). User picks Google -> same. Cancel -> app
+  cancellation by default, or Google fallthrough if the setting says so
+  (labelled on the button). App CancellationSignal -> picker closed,
+  cancellation callbacked. Provider result -> responseJson built by the
+  framework (`registrationResponseJson`/`authenticationResponseJson`)
+  and constructed into the androidx response types reflectively.
+- DAL: picker fetches `https://<rpId>/.well-known/assetlinks.json` (no
+  redirects, 200 + JSON content-type required, size-capped) and verifies
+  `get_login_creds` + package + cert fingerprint before querying any
+  provider; failure is a loud picker screen with explicit
+  return-error / use-Google choices. Bypass exists only for rpIds on the
+  labelled test-RP list in settings (default: the placeholder
+  `sigil-test.invalid`), bannered in the picker and logged as
+  `TEST RP BYPASS`, with `dalStatus=test-bypass` passed to the provider.
+
+### Known blocker + unproven (phone test next)
+
+- **Provider origin check**: current providers refuse any origin that is
+  not an https host matching the rpId (`WebAuthn.originMatchesRpId`), so
+  they will refuse native `android:apk-key-hash:` origins with
+  `origin_mismatch` — fail closed, expected until the provider slice
+  accepts native origins only when `surface=native`, `dalStatus` is
+  verified (or labelled test-bypass), and the origin hash matches
+  `callingCertSha256`. End-to-end native signing is blocked on that
+  provider change, deliberately not papered over in the framework.
+- Unproven on device: hook install in the sample, config broadcast,
+  picker round-trip, Google fallthrough from the sample, mixed/immediate
+  passthrough, DAL fetch against a real test RP, R8-renamed apps,
+  clientDataHash-supplying apps, GMS FIDO2 legacy surface, WebView/Auth
+  Tab surfaces.

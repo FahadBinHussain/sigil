@@ -1,0 +1,29 @@
+plugins { id 'com.android.application' }
+
+// version comes from ../version.properties (single source of truth,
+// bumped by tools/release.sh) so this file never drifts from the others.
+def sigilVersion = new Properties()
+file('../version.properties').withInputStream { sigilVersion.load(it) }
+
+android {
+    namespace 'io.github.fahadbinhussain.sigil.sample'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'io.github.fahadbinhussain.sigil.sample'
+        minSdk 28
+        targetSdk 33
+        versionCode sigilVersion.getProperty('versionCode').toInteger()
+        versionName sigilVersion.getProperty('versionName')
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Deliberately NO sigil protocol/framework dependency: this app stands in
+    // for a third-party native app that only knows androidx.credentials.
+    implementation 'androidx.credentials:credentials:1.3.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'
+}

@@ -92,6 +92,7 @@ java -cp "$OUT/classes/provider-bitwarden${CP_SEP}$OUT/classes/test${CP_SEP}$OUT
   io.github.fahadbinhussain.sigil.bitwarden.BwCryptoTest \
   io.github.fahadbinhussain.sigil.bitwarden.BwVaultTest
 
+
 D8="$BT/d8"
 [ -f "$D8" ] || D8="$BT/d8.bat"
 APKSIGNER="$BT/apksigner"
@@ -130,13 +131,94 @@ build_app() {
   echo "$name packaged"
 }
 
+
+# ---- sample-app: third-party stand-in, androidx.credentials only ----
+# Pinned runtime closure for the passkey path (versions from the
+# credentials / credentials-play-services-auth 1.3.0 POMs, highest wins).
+# NOT dexed: androidx.fragment/lifecycle/core-ktx etc. that Gradle would
+# also pull via play-services-auth — nothing on the Credential Manager
+# passkey path loads them; d8 missing-class warnings name them loudly.
+# If the phone ever throws NoClassDefFoundError for one, add it here.
+# Deps are cached outside $OUT (pinned maven artifacts are immutable);
+# delete the cache dir to force a re-fetch.
+build_sample() {
+  local work="$OUT/sigil-sample"
+  local cache="${SIGIL_DEPS_CACHE:-$HOME/.cache/sigil-manual-deps}"
+  mkdir -p "$work/gen" "$work/classes" "$work/res-compiled" "$work/aars" "$cache"
+  local google_maven="https://maven.google.com"
+  local central="https://repo1.maven.org/maven2"
+  local aars=(
+    "credentials-1.3.0.aar $google_maven/androidx/credentials/credentials/1.3.0/credentials-1.3.0.aar"
+    "credentials-play-services-auth-1.3.0.aar $google_maven/androidx/credentials/credentials-play-services-auth/1.3.0/credentials-play-services-auth-1.3.0.aar"
+    "play-services-auth-21.1.1.aar $google_maven/com/google/android/gms/play-services-auth/21.1.1/play-services-auth-21.1.1.aar"
+    "play-services-fido-21.0.0.aar $google_maven/com/google/android/gms/play-services-fido/21.0.0/play-services-fido-21.0.0.aar"
+    "googleid-1.1.0.aar $google_maven/com/google/android/libraries/identity/googleid/googleid/1.1.0/googleid-1.1.0.aar"
+    "play-services-auth-base-18.0.10.aar $google_maven/com/google/android/gms/play-services-auth-base/18.0.10/play-services-auth-base-18.0.10.aar"
+    "play-services-auth-api-phone-18.0.2.aar $google_maven/com/google/android/gms/play-services-auth-api-phone/18.0.2/play-services-auth-api-phone-18.0.2.aar"
+    "play-services-base-18.3.0.aar $google_maven/com/google/android/gms/play-services-base/18.3.0/play-services-base-18.3.0.aar"
+    "play-services-basement-18.3.0.aar $google_maven/com/google/android/gms/play-services-basement/18.3.0/play-services-basement-18.3.0.aar"
+    "play-services-tasks-18.1.0.aar $google_maven/com/google/android/gms/play-services-tasks/18.1.0/play-services-tasks-18.1.0.aar"
+  )
+  local jars=(
+    "collection-1.4.2.jar $google_maven/androidx/collection/collection/1.4.2/collection-1.4.2.jar"
+    "annotation-1.5.0.jar $google_maven/androidx/annotation/annotation/1.5.0/annotation-1.5.0.jar"
+    "kotlin-stdlib-1.8.22.jar $central/org/jetbrains/kotlin/kotlin-stdlib/1.8.22/kotlin-stdlib-1.8.22.jar"
+    "kotlinx-coroutines-core-jvm-1.7.3.jar $central/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.7.3/kotlinx-coroutines-core-jvm-1.7.3.jar"
+  )
+  local entry file url
+  for entry in "${aars[@]}" "${jars[@]}"; do
+    file=${entry%% *}; url=${entry#* }
+    if [ ! -s "$cache/$file" ]; then
+      echo "fetching sample dep $file"
+      curl -sSL -o "$cache/$file.tmp" "$url"
+      mv "$cache/$file.tmp" "$cache/$file"
+    fi
+  done
+  local dex_inputs=()
+  for entry in "${aars[@]}"; do
+    file=${entry%% *}
+    local dir="$work/aars/${file%.aar}"
+    mkdir -p "$dir"
+    unzip -qo "$cache/$file" -d "$dir"
+    dex_inputs+=("$dir/classes.jar")
+    for extra in "$dir"/libs/*.jar; do [ -e "$extra" ] && dex_inputs+=("$extra"); done
+    if [ -d "$dir/res" ]; then
+      "$BT/aapt2" compile --dir "$dir/res" -o "$work/res-compiled"
+    fi
+  done
+  for entry in "${jars[@]}"; do
+    file=${entry%% *}
+    dex_inputs+=("$cache/$file")
+  done
+  local res_args=()
+  for f in "$work"/res-compiled/*.flat; do [ -e "$f" ] && res_args+=("$f"); done
+  "$BT/aapt2" link -o "$work/base.apk" -I "$ANDROID_JAR" \
+    --manifest sample-app/src/main/AndroidManifest.xml \
+    --java "$work/gen" --min-sdk-version 28 --target-sdk-version 33 \
+    --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+    "${res_args[@]}"
+  find sample-app/src/main/java "$work/gen" -name '*.java' > "$work/sources.txt"
+  javac -encoding UTF-8 -source 17 -target 17 \
+    -cp "$ANDROID_JAR${CP_SEP}$work/aars/credentials-1.3.0/classes.jar${CP_SEP}$cache/annotation-1.5.0.jar${CP_SEP}$cache/kotlin-stdlib-1.8.22.jar" \
+    -d "$work/classes" @"$work/sources.txt"
+  mkdir -p "$work/dex"
+  (cd "$work/classes" && find . -name '*.class' | sed 's#^\./##') | tr -d '\r' > "$work/class-list.txt"
+  "$D8" --lib "$ANDROID_JAR" --min-api 28 --output "$work/dex" \
+    $(sed "s#^#$work/classes/#" "$work/class-list.txt") \
+    "${dex_inputs[@]}"
+  cp "$work/base.apk" "$work/unsigned.apk"
+  (cd "$work/dex" && zip -q "$work/unsigned.apk" classes*.dex)
+  echo "sigil-sample packaged (dex files: $(ls "$work/dex" | tr '\n' ' '))"
+}
+
 build_app framework sigil-framework "${CP_SEP}$OUT/deps/xposed-api.jar"
 build_app dummy-provider sigil-dummy-provider ""
 build_app provider-bitwarden sigil-bitwarden-provider "${CP_SEP}$OUT/deps/bcprov.jar" "$OUT/deps/bcprov.jar"
+build_sample
 
 # sign with the persistent key (checked above; never regenerated here)
 mkdir -p dist
-for name in sigil-framework sigil-dummy-provider sigil-bitwarden-provider; do
+for name in sigil-framework sigil-dummy-provider sigil-bitwarden-provider sigil-sample; do
   "$BT/zipalign" -f 4 "$OUT/$name/unsigned.apk" "$OUT/$name/aligned.apk"
   "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass "file:$KEYSTORE_PASS_FILE" \
     --out "dist/$name-$VERSION_NAME.apk" "$OUT/$name/aligned.apk"
