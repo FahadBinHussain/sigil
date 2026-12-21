@@ -37,12 +37,50 @@ public class SigilModule implements IXposedHookLoadPackage {
     private static volatile Bundle capturedRequest;
     private static volatile long capturedAtMs;
     private static volatile boolean capturedConditional;
+    private static volatile boolean hooksInstalled;
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (!CHROME_PACKAGES.contains(lpparam.packageName)) return;
+        if (!lpparam.packageName.equals(lpparam.processName)) return;
         log("module loaded in " + lpparam.packageName + " process=" + lpparam.processName);
-        ClassLoader cl = lpparam.classLoader;
+        // Chrome 151 ships WebAuthn in isolated split_chrome.apk, which is loaded
+        // via SplitChromeApplication#c("chrome") — not in lpparam.classLoader yet.
+        Class<?> splitApp;
+        try {
+            splitApp = Class.forName(
+                    "org.chromium.chrome.browser.base.SplitChromeApplication",
+                    false, lpparam.classLoader);
+        } catch (Throwable t) {
+            log("SplitChromeApplication not found (" + t + ") — trying base classLoader directly");
+            installWebAuthnHooks(lpparam.classLoader, "base");
+            return;
+        }
+        try {
+            Method createSplit = splitApp.getDeclaredMethod("c", String.class);
+            XposedBridge.hookMethod(createSplit, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (hooksInstalled) return;
+                    if (!"chrome".equals(param.args[0])) return;
+                    Object result = param.getResult();
+                    if (!(result instanceof Context)) {
+                        log("ERROR: SplitChromeApplication#c(\"chrome\") returned " + result);
+                        return;
+                    }
+                    ClassLoader splitCl = ((Context) result).getClassLoader();
+                    log("split_chrome ClassLoader acquired: " + splitCl);
+                    installWebAuthnHooks(splitCl, "split_chrome");
+                }
+            });
+            log("hooked SplitChromeApplication#c waiting for split_chrome ClassLoader");
+        } catch (Throwable t) {
+            log("ERROR: failed to hook SplitChromeApplication#c (" + t + ")");
+        }
+    }
+
+    private void installWebAuthnHooks(ClassLoader cl, String source) {
+        if (hooksInstalled) return;
         int installed = 0;
         // Chrome 151.0.7922.108 (chromium-TrichromeChromeGoogle6432.aab-stable-792210833)
         // verified map: see docs/chrome-151-map.md.
@@ -56,7 +94,8 @@ public class SigilModule implements IXposedHookLoadPackage {
         installed += hookExact(cl, "mz9", "m",
                 new String[] {"android.app.PendingIntent", "int"},
                 "onGotPendingIntent");
-        log("hook candidates installed: " + installed
+        if (installed > 0) hooksInstalled = true;
+        log("hook candidates installed (" + source + "): " + installed
                 + (installed == 0 ? " — SPIKE KILL SIGNAL: no hook point reachable" : ""));
     }
 

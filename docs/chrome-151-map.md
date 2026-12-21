@@ -7,6 +7,15 @@ R8 puts obfuscated classes in the default package (`jadx` displays them under
 `defpackage.*`, so `Class.forName(...)` takes the bare short name without a
 package prefix).
 
+## Isolated split ClassLoader
+
+`mz9` / `wy9` are in `split_chrome.apk`, **not** in `base.apk`, so they are not
+visible in `lpparam.classLoader` during `handleLoadPackage`. Chrome creates the
+isolated split context inside
+`org.chromium.chrome.browser.base.SplitChromeApplication#c("chrome")`.
+`SigilModule` hooks that method and installs the WebAuthn hooks against
+`((Context) param.getResult()).getClassLoader()`.
+
 ## Classes
 
 | Chromium class | Obfuscated name | Role |
