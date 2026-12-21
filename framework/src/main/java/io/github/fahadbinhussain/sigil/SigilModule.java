@@ -44,63 +44,77 @@ public class SigilModule implements IXposedHookLoadPackage {
         log("module loaded in " + lpparam.packageName + " process=" + lpparam.processName);
         ClassLoader cl = lpparam.classLoader;
         int installed = 0;
-        installed += hookClass(cl, "org.chromium.components.webauthn.Fido2CredentialRequest",
-                new String[] {"handleGetCredentialRequest", "handleMakeCredentialRequest",
-                        "onGotPendingIntent", "showIntent"});
-        installed += hookClass(cl, "org.chromium.components.webauthn.Fido2Api",
-                new String[] {"appendBrowserGetAssertionOptionsToParcel",
-                        "appendBrowserMakeCredentialOptionsToParcel",
-                        "appendBrowserGetCredentialOptionsToParcel"});
-        installed += hookClass(cl, "org.chromium.components.webauthn.Fido2ApiCallHelper",
-                new String[] {"invokeFido2GetAssertion", "invokeFido2MakeCredential"});
+        // Chrome 151.0.7922.108 (chromium-TrichromeChromeGoogle6432.aab-stable-792210833)
+        // verified map: see docs/chrome-151-map.md.
+        installed += hookExact(cl, "mz9", "k",
+                new String[] {"i4b", "java.lang.String", "[B", "[B", "int"},
+                "maybeDispatchGetAssertionRequest");
+        installed += hookExact(cl, "wy9", "b",
+                new String[] {"jm1", "z5l", "android.net.Uri", "[B", "android.os.Bundle",
+                        "android.os.ResultReceiver", "s8i", "y7i"},
+                "invokeFido2MakeCredential");
+        installed += hookExact(cl, "mz9", "m",
+                new String[] {"android.app.PendingIntent", "int"},
+                "onGotPendingIntent");
         log("hook candidates installed: " + installed
                 + (installed == 0 ? " — SPIKE KILL SIGNAL: no hook point reachable" : ""));
     }
 
-    private int hookClass(ClassLoader cl, String className, String[] methodNames) {
+    private int hookExact(ClassLoader cl, String className, String methodName,
+            String[] paramTypeNames, String label) {
         Class<?> clazz;
         try {
             clazz = Class.forName(className, false, cl);
         } catch (Throwable t) {
-            log("class not found: " + className + " (" + t + ")");
+            log("class not found: " + className + " [" + label + "] (" + t + ")");
             return 0;
         }
-        Set<String> wanted = new HashSet<>(Arrays.asList(methodNames));
-        int installed = 0;
-        for (Method method : clazz.getDeclaredMethods()) {
-            if (!wanted.contains(method.getName())) continue;
+        Class<?>[] paramTypes = new Class<?>[paramTypeNames.length];
+        for (int i = 0; i < paramTypeNames.length; i++) {
             try {
-                XposedBridge.hookMethod(method, new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        onHooked(param.method.getName(), param);
-                    }
-                });
-                installed++;
-                log("hook installed: " + className + "#" + method.getName()
-                        + " params=" + Arrays.toString(method.getParameterTypes()));
+                paramTypes[i] = "int".equals(paramTypeNames[i])
+                        ? int.class
+                        : Class.forName(paramTypeNames[i], false, cl);
             } catch (Throwable t) {
-                log("hook FAILED: " + className + "#" + method.getName() + " (" + t + ")");
+                log("param type not found: " + paramTypeNames[i] + " for "
+                        + className + "#" + methodName + " [" + label + "] (" + t + ")");
+                return 0;
             }
         }
-        for (String name : methodNames) {
-            boolean found = false;
-            for (Method m : clazz.getDeclaredMethods()) {
-                if (m.getName().equals(name)) { found = true; break; }
-            }
-            if (!found) log("method absent: " + className + "#" + name);
+        try {
+            Method method = clazz.getDeclaredMethod(methodName, paramTypes);
+            XposedBridge.hookMethod(method, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    onHooked(label, param);
+                }
+            });
+            log("hook installed: " + className + "#" + methodName
+                    + " [" + label + "] params=" + Arrays.toString(paramTypes));
+            return 1;
+        } catch (Throwable t) {
+            log("hook FAILED: " + className + "#" + methodName
+                    + " [" + label + "] (" + t + ")");
+            return 0;
         }
-        return installed;
     }
 
-    private void onHooked(String methodName, XC_MethodHook.MethodHookParam param) {
+    private void onHooked(String label, XC_MethodHook.MethodHookParam param) {
         try {
-            log("fired: " + methodName + " args=" + describeArgs(param.args));
-            if ("onGotPendingIntent".equals(methodName) || "showIntent".equals(methodName)) {
-                maybeSwapPendingIntent(methodName, param);
+            log("fired: " + label + " args=" + describeArgs(param.args));
+            if ("onGotPendingIntent".equals(label)) {
+                maybeSwapPendingIntent(label, param);
                 return;
             }
-            Bundle request = extractRequest(param.args, methodName);
+            Bundle request;
+            if ("maybeDispatchGetAssertionRequest".equals(label)) {
+                request = extractGetRequest(param.args);
+            } else if ("invokeFido2MakeCredential".equals(label)) {
+                request = extractCreateRequest(param.args);
+            } else {
+                log("unknown hook label: " + label);
+                return;
+            }
             if (request != null) {
                 capturedRequest = request;
                 capturedAtMs = System.currentTimeMillis();
@@ -116,10 +130,10 @@ public class SigilModule implements IXposedHookLoadPackage {
                         + " uv=" + request.getString(SigilProtocol.KEY_USER_VERIFICATION)
                         + " conditional=" + capturedConditional);
             } else {
-                log("no options object recognized in " + methodName + " args");
+                log("ERROR: failed to extract request from " + label);
             }
         } catch (Throwable t) {
-            log("ERROR in hook " + methodName + ": " + t);
+            log("ERROR in hook " + label + ": " + t);
         }
     }
 
@@ -161,75 +175,71 @@ public class SigilModule implements IXposedHookLoadPackage {
         log(methodName + ": no PendingIntent argument found");
     }
 
-    // ---- request extraction by reflection over mojom option objects ----
+    // ---- request extraction for Chrome 151.0.7922.108 obfuscated mojom objects ----
+    // Field mapping verified in docs/chrome-151-map.md.
 
-    private Bundle extractRequest(Object[] args, String methodName) {
-        Object options = null;
-        String origin = null;
-        boolean conditional = false;
-        for (Object arg : args) {
-            if (arg == null) continue;
-            if (arg instanceof String && ((String) arg).startsWith("http")) {
-                origin = (String) arg;
-                continue;
-            }
-            if (hasField(arg, "challenge")
-                    && (hasField(arg, "relyingPartyId") || hasField(arg, "relyingParty"))) {
-                options = arg;
-                continue;
-            }
-            String maybeOrigin = originFromObject(arg);
-            if (maybeOrigin != null) origin = maybeOrigin;
-            String text = String.valueOf(arg);
-            if (text.toUpperCase().contains("CONDITIONAL")) conditional = true;
-        }
-        if (options == null) return null;
-        capturedConditional = conditional
-                || String.valueOf(fieldValue(options, "mediation"))
-                        .toUpperCase().contains("CONDITIONAL");
+    private Bundle extractGetRequest(Object[] args) {
+        // mz9#k(i4b i4bVar, String origin, byte[] clientDataHash, byte[] credId, int reqType)
+        Object i4b = args[0];
+        String origin = args[1] instanceof String ? (String) args[1] : null;
+        if (i4b == null) return null;
+        Object mediation = fieldValue(i4b, "b");
+        Object d6l = fieldValue(i4b, "c"); // PublicKeyCredentialRequestOptions
+        if (d6l == null) return null;
+
+        capturedConditional = mediation instanceof Number && ((Number) mediation).intValue() == 1;
 
         Bundle request = new Bundle();
-        boolean create = hasField(options, "relyingParty");
-        request.putString(SigilProtocol.KEY_OPERATION,
-                create ? SigilProtocol.OP_CREATE : SigilProtocol.OP_GET);
-        request.putByteArray(SigilProtocol.KEY_CHALLENGE,
-                (byte[]) fieldValue(options, "challenge"));
+        request.putString(SigilProtocol.KEY_OPERATION, SigilProtocol.OP_GET);
+        request.putByteArray(SigilProtocol.KEY_CHALLENGE, (byte[]) fieldValue(d6l, "b"));
         request.putString(SigilProtocol.KEY_ORIGIN, origin);
-        Object uv = fieldValue(options, "userVerification");
-        if (uv == null) {
-            Object authSel = fieldValue(options, "authenticatorSelection");
-            if (authSel != null) uv = fieldValue(authSel, "userVerification");
-        }
-        request.putString(SigilProtocol.KEY_USER_VERIFICATION, uvToString(uv));
+        request.putString(SigilProtocol.KEY_RP_ID, (String) fieldValue(d6l, "d"));
+        request.putSerializable(SigilProtocol.KEY_ALLOW_CREDENTIAL_IDS,
+                credentialIds(fieldValue(d6l, "e")));
+        request.putString(SigilProtocol.KEY_USER_VERIFICATION, uvToString(fieldValue(d6l, "g")));
         request.putString(SigilProtocol.KEY_MEDIATION,
                 capturedConditional ? "conditional" : "required");
+        log("options dump (get): " + dumpObject(d6l, 0));
+        return request;
+    }
 
-        if (create) {
-            Object rp = fieldValue(options, "relyingParty");
-            request.putString(SigilProtocol.KEY_RP_ID,
-                    rp == null ? null : (String) fieldValue(rp, "id"));
-            request.putString(SigilProtocol.KEY_RP_NAME,
-                    rp == null ? null : (String) fieldValue(rp, "name"));
-            Object user = fieldValue(options, "user");
-            if (user != null) {
-                request.putByteArray(SigilProtocol.KEY_USER_ID,
-                        (byte[]) fieldValue(user, "id"));
-                request.putString(SigilProtocol.KEY_USER_NAME,
-                        (String) fieldValue(user, "name"));
-                request.putString(SigilProtocol.KEY_USER_DISPLAY_NAME,
-                        (String) fieldValue(user, "displayName"));
-            }
-            request.putSerializable(SigilProtocol.KEY_EXCLUDE_CREDENTIAL_IDS,
-                    credentialIds(fieldValue(options, "excludeCredentials")));
-            request.putIntArray(SigilProtocol.KEY_ALGORITHMS,
-                    algorithms(fieldValue(options, "publicKeyParameters")));
-        } else {
-            request.putString(SigilProtocol.KEY_RP_ID,
-                    (String) fieldValue(options, "relyingPartyId"));
-            request.putSerializable(SigilProtocol.KEY_ALLOW_CREDENTIAL_IDS,
-                    credentialIds(fieldValue(options, "allowCredentials")));
+    private Bundle extractCreateRequest(Object[] args) {
+        // wy9#b(jm1, z5l, Uri origin, byte[] clientDataHash, Bundle, ResultReceiver, s8i, y7i)
+        Object z5l = args[1]; // PublicKeyCredentialCreationOptions
+        String origin = args[2] == null ? null : args[2].toString();
+        if (z5l == null) return null;
+
+        Object isCond = fieldValue(z5l, "y");
+        capturedConditional = isCond instanceof Boolean && (Boolean) isCond;
+
+        Bundle request = new Bundle();
+        request.putString(SigilProtocol.KEY_OPERATION, SigilProtocol.OP_CREATE);
+        request.putByteArray(SigilProtocol.KEY_CHALLENGE, (byte[]) fieldValue(z5l, "d"));
+        request.putString(SigilProtocol.KEY_ORIGIN, origin);
+
+        Object rp = fieldValue(z5l, "b"); // e6l
+        request.putString(SigilProtocol.KEY_RP_ID,
+                rp == null ? null : (String) fieldValue(rp, "b"));
+        request.putString(SigilProtocol.KEY_RP_NAME,
+                rp == null ? null : (String) fieldValue(rp, "c"));
+
+        Object user = fieldValue(z5l, "c"); // f6l
+        if (user != null) {
+            request.putByteArray(SigilProtocol.KEY_USER_ID, (byte[]) fieldValue(user, "b"));
+            request.putString(SigilProtocol.KEY_USER_NAME, (String) fieldValue(user, "c"));
+            request.putString(SigilProtocol.KEY_USER_DISPLAY_NAME, (String) fieldValue(user, "d"));
         }
-        log("options dump (" + methodName + "): " + dumpObject(options, 0));
+
+        request.putIntArray(SigilProtocol.KEY_ALGORITHMS, algorithms(fieldValue(z5l, "e")));
+        request.putSerializable(SigilProtocol.KEY_EXCLUDE_CREDENTIAL_IDS,
+                credentialIds(fieldValue(z5l, "g")));
+
+        Object authSel = fieldValue(z5l, "h"); // xm1
+        request.putString(SigilProtocol.KEY_USER_VERIFICATION,
+                uvToString(authSel == null ? null : fieldValue(authSel, "d")));
+        request.putString(SigilProtocol.KEY_MEDIATION,
+                capturedConditional ? "conditional" : "required");
+        log("options dump (create): " + dumpObject(z5l, 0));
         return request;
     }
 
@@ -238,7 +248,8 @@ public class SigilModule implements IXposedHookLoadPackage {
         if (descriptors != null && descriptors.getClass().isArray()) {
             int n = Array.getLength(descriptors);
             for (int i = 0; i < n; i++) {
-                Object id = fieldValue(Array.get(descriptors, i), "id");
+                // a6l.c = byte[] id
+                Object id = fieldValue(Array.get(descriptors, i), "c");
                 if (id instanceof byte[]) ids.add((byte[]) id);
             }
         }
@@ -250,7 +261,8 @@ public class SigilModule implements IXposedHookLoadPackage {
         int n = Array.getLength(params);
         int[] out = new int[n];
         for (int i = 0; i < n; i++) {
-            Object alg = fieldValue(Array.get(params, i), "algorithmIdentifier");
+            // b6l.c = int algorithmIdentifier
+            Object alg = fieldValue(Array.get(params, i), "c");
             out[i] = alg instanceof Number ? ((Number) alg).intValue() : 0;
         }
         return out;
