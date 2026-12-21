@@ -34,6 +34,7 @@ public class FinishActivity extends Activity {
     private EditText passwordField;
     private EditText twoFactorField;
     private List<Integer> twoFactorProviders;
+    private int verifyAttempts;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -181,7 +182,19 @@ public class FinishActivity extends Activity {
         if (resultCode == RESULT_OK) {
             sign(true);
         } else {
-            fail(SigilProtocol.ERR_UV_FAILED, "device credential not confirmed");
+            // The keyguard prompt times out fast and reports the same result
+            // as a user cancel. Failing here kills the whole browser flow,
+            // so stay on this screen with the request alive: one tap on
+            // "unlock and sign" re-shows the prompt. The cancel button
+            // below is the clean-cancel path.
+            verifyAttempts++;
+            Log.w(TAG, "device credential not confirmed (attempt " + verifyAttempts
+                    + ") — staying on finish screen for retry");
+            status.setText("verification timed out or canceled (attempt "
+                    + verifyAttempts + ") — nothing was signed. "
+                    + "Tap \"unlock and " + (create ? "create passkey" : "sign")
+                    + "\" to show the fingerprint prompt again, "
+                    + "or cancel to abort.");
         }
     }
 
